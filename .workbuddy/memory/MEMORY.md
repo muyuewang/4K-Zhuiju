@@ -107,6 +107,22 @@ GitHub 仓库 `muyuewang/4K-Zhuiju`。
 - 改字段号时别重写探测脚本，`code/tools/diag_zhuiju_fields.js` 与
   `diag_zhuiju_detail.js` 直接 dump 全字段；`probe_zhuiju_lines.js` 统计线路可播率。
 
+### 4K路线（fuying4k，平台页解析源）
+
+- **「详情给平台网页」不构成接入障碍**：清单配 `resolve` 即可，宿主会把
+  `{url}` 换成 `video.path` 再发一次（`prepareRequest` 用
+  `Uri.encodeQueryComponent` 编码，页面地址里的 `?`/`&`/`==` 不会切坏）。
+  脚本只需摘 `body.url`。不需要 ticket、不需要会话。
+- **`vod_play_from` 的分隔符因站而异**：这个源用**逗号**，通用 MacCMS 用
+  `$$$`（play_url 仍是 `$$$`）。拆错的表现是线路名显示成
+  `qiyi,bilibili,youku`。写新解析脚本时先看一眼原始字段。
+- **`ac=list` 常常不带 `vod_pic`**（此源全空）。要列表有海报就把
+  list / search 改成 `ac=detail`，代价是响应变大（20 条 30~300KB）。
+- 解析地址带签名+有效期，**不能缓存**；上游边解析边缓存，冷门集首次
+  常 404「拿不到 m3u8」，几秒后重试即成功 —— 这类原话要翻成可照做的提示。
+- 画质按平台：腾讯/芒果 4K，优酷/爱奇艺 720P，B 站 mpd 480P → 线路排序
+  把 bilibili 压最后。mpd 在 Android 可播（`media3-exoplayer-dash` 在依赖里）。
+
 ## 环境速查
 
 | 项 | 值 |
