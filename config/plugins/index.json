@@ -1953,7 +1953,7 @@
       "description": "多线路、分区榜单；无弹幕；官方线与普通线全部保留（官方线二次换票需游客会话）",
       "expandLines": true,
       "cookieJar": true,
-      "group": "直连",
+      "group": "常用",
       "bootstrap": {
         "path": "/v1/users/anonymous",
         "method": "POST",
@@ -2201,7 +2201,7 @@
       "version": 2,
       "enabled": true,
       "description": "分类齐全、支持弹幕；protobuf 接口（hex 请求体 + bin 响应 + RSA 签名）。API 域名由站点远端配置下发（腾讯 COS / 123pan 的 app.txt），换域名时改 baseUrl 即可，无需发版",
-      "group": "直连",
+      "group": "常用",
       "categories": [
         {
           "id": "",
