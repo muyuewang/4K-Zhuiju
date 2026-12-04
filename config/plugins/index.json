@@ -2195,6 +2195,109 @@
         "bodyType": "json"
       },
       "signEntry": "sign"
+    },
+    {
+      "id": "fuying4k",
+      "name": "4K路线",
+      "baseUrl": "https://kuyingju.cc",
+      "script": "config/plugins/fuying4k.js",
+      "version": 1,
+      "enabled": true,
+      "description": "腾讯/芒果/优酷/爱奇艺/B站平台合集，点播时二次解析出真地址；腾讯、芒果常见 4K；无弹幕",
+      "group": "直连",
+      "preferDirectLine": false,
+      "defaultHeaders": {
+        "Accept": "application/json",
+        "Referer": "https://kuyingju.cc/",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+      },
+      "lineNameCn": {
+        "qq": "腾讯",
+        "mgtv": "芒果",
+        "youku": "优酷",
+        "qiyi": "爱奇艺",
+        "bilibili": "B站",
+        "migu": "咪咕",
+        "sohu": "搜狐",
+        "letv": "乐视",
+        "1905": "1905",
+        "ixigua": "西瓜",
+        "xigua": "西瓜",
+        "wasu": "华数",
+        "cctv": "央视",
+        "rrmj": "人人"
+      },
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "1",
+          "name": "电影"
+        },
+        {
+          "id": "2",
+          "name": "电视剧"
+        },
+        {
+          "id": "3",
+          "name": "动漫"
+        },
+        {
+          "id": "8",
+          "name": "番剧B站"
+        },
+        {
+          "id": "9",
+          "name": "国创B站"
+        },
+        {
+          "id": "4",
+          "name": "综艺"
+        },
+        {
+          "id": "6",
+          "name": "纪录片"
+        },
+        {
+          "id": "7",
+          "name": "短剧"
+        }
+      ],
+      "list": {
+        "path": "/api/fuyingapi.php",
+        "query": {
+          "fy": "4k",
+          "ac": "detail",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api/fuyingapi.php",
+        "query": {
+          "fy": "4k",
+          "ac": "detail",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api/fuyingapi.php",
+        "query": {
+          "fy": "4k",
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "resolve": {
+        "path": "/api/fuyingapi.php",
+        "query": {
+          "fy": "4k",
+          "url": "{url}"
+        }
+      }
     }
   ]
 }

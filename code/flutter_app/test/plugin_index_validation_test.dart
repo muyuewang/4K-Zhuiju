@@ -1,4 +1,4 @@
-/// 插件索引的整体校验：30 个源必须全部能被宿主接受。
+/// 插件索引的整体校验：31 个源必须全部能被宿主接受。
 ///
 /// 单个源的脚本测试只验证「解析逻辑」，这里验证的是「配置本身」——
 /// id 重复、脚本路径写错、signEntry 拼错、请求头黑名单命中……
@@ -13,7 +13,7 @@ import 'package:zhuiju/core/plugin/plugin_manifest.dart';
 import 'package:zhuiju/core/plugin/plugin_runtime.dart';
 
 void main() {
-  test('index.json 里 30 个源全部合法且脚本齐全', () {
+  test('index.json 里 31 个源全部合法且脚本齐全', () {
     final index = File('../../config/plugins/index.json');
     expect(index.existsSync(), isTrue);
     final raw = jsonDecode(index.readAsStringSync()) as Map;
@@ -37,7 +37,7 @@ void main() {
           reason: '${m.id} 的脚本含疑似死循环，宿主会拒绝装载');
     }
 
-    expect(list.length, 30, reason: '30 个源必须全部插件化，一个都不能漏');
+    expect(list.length, 31, reason: '31 个源必须全部插件化，一个都不能漏');
     // 2026-12-04 从 pages-direct-upload 站点（_worker.js 的 CMS_SITES）接入的 10 个源。
     // 实测：列表/分类/详情全部 200，其中 7 个首条 m3u8 拉通（206 + #EXTM3U）。
     // 最大/茅台/牛牛 的接口正常但播放 CDN 本机双通道不可达，属「能浏览不能播」，
@@ -71,5 +71,16 @@ void main() {
     // 它是唯一一个 protobuf + RSA 签名（signEntry）的源，也是最容易因
     // 域名再次变更而静默失效的一个 —— 所以单独断言它存在。
     expect(ids.contains('zhuiju'), isTrue, reason: '橘汁源缺失');
+    // 4K路线（福盈解析）2026-12-04 新增：唯一一个「详情给平台播放页、
+    // 点播时再解析成真地址」的源，清单必须配 resolve，否则每一集都会
+    // 拿网页地址去喂播放器（现象：全部线路黑屏无错）。
+    expect(ids.contains('fuying4k'), isTrue, reason: '4K路线源缺失');
+    for (final entry in list) {
+      if ((entry as Map)['id'] == 'fuying4k') {
+        expect(entry['resolve'], isNotNull,
+            reason: '4K路线的每一集都是平台播放页，没 resolve 就播不了');
+        expect(entry['script'], 'config/plugins/fuying4k.js');
+      }
+    }
   });
 }

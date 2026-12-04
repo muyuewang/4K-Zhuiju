@@ -468,12 +468,13 @@ function parseResolve(body, ctx) → { url: "http://..." }   // 配了 resolve �
 
 ```bash
 cd code/flutter_app
-# 30 个源的配置整体校验（id 重复 / 脚本路径 / signEntry / 死循环）
+# 31 个源的配置整体校验（id 重复 / 脚本路径 / signEntry / 死循环）
 flutter test test/plugin_index_validation_test.dart
 # 单个源的解析脚本（QuickJS 真实引擎 + 真实抓包夹具）
 flutter test test/maccms_html_plugin_test.dart test/jisu_plugin_script_test.dart \
             test/kvm4k_plugin_script_test.dart test/kanju_plugin_script_test.dart \
-            test/ddys_plugin_script_test.dart
+            test/ddys_plugin_script_test.dart test/fuying4k_plugin_script_test.dart \
+            test/fuying4k_manifest_resolve_test.dart
 ```
 
 真机验证：装 App → 设置 → 数据源 → 找「插件（在线更新）」分组。
