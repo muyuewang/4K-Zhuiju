@@ -1,4 +1,4 @@
-/// 插件索引的整体校验：20 个源必须全部能被宿主接受。
+/// 插件索引的整体校验：30 个源必须全部能被宿主接受。
 ///
 /// 单个源的脚本测试只验证「解析逻辑」，这里验证的是「配置本身」——
 /// id 重复、脚本路径写错、signEntry 拼错、请求头黑名单命中……
@@ -13,7 +13,7 @@ import 'package:zhuiju/core/plugin/plugin_manifest.dart';
 import 'package:zhuiju/core/plugin/plugin_runtime.dart';
 
 void main() {
-  test('index.json 里 20 个源全部合法且脚本齐全', () {
+  test('index.json 里 30 个源全部合法且脚本齐全', () {
     final index = File('../../config/plugins/index.json');
     expect(index.existsSync(), isTrue);
     final raw = jsonDecode(index.readAsStringSync()) as Map;
@@ -37,7 +37,24 @@ void main() {
           reason: '${m.id} 的脚本含疑似死循环，宿主会拒绝装载');
     }
 
-    expect(list.length, 20, reason: '20 个源必须全部插件化，一个都不能漏');
+    expect(list.length, 30, reason: '30 个源必须全部插件化，一个都不能漏');
+    // 2026-12-04 从 pages-direct-upload 站点（_worker.js 的 CMS_SITES）接入的 10 个源。
+    // 实测：列表/分类/详情全部 200，其中 7 个首条 m3u8 拉通（206 + #EXTM3U）。
+    // 最大/茅台/牛牛 的接口正常但播放 CDN 本机双通道不可达，属「能浏览不能播」，
+    // 按既有原则保留，等真机反馈再决定去留。
+    for (final id in const [
+      'mdzy', 'xigua', 'wsyzy', 'hhzy', 'uku',
+      'zuida', 'zy360', 'maotai', 'niuniu', 'mg',
+    ]) {
+      expect(ids.contains(id), isTrue, reason: '$id 缺失');
+    }
+    // 西瓜是唯一新增的 XML 源，脚本必须指向 maccms-xml.js，
+    // 否则宿主用 JSON.parse 吃 XML 会静默返回空列表。
+    for (final entry in list) {
+      if ((entry as Map)['id'] == 'xigua') {
+        expect(entry['script'], 'config/plugins/maccms-xml.js');
+      }
+    }
     // 用户明确点名的曾缺失源（三角洲已于 2026-11-19 剔除：
     // 上游 43.248.117.149:5656 连列表都回 502 upstream connect failed，整源已废）
     for (final id in const [

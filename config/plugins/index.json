@@ -870,6 +870,720 @@
       }
     },
     {
+      "id": "mdzy",
+      "name": "魔都资源",
+      "baseUrl": "https://www.mdzyapi.com",
+      "script": "config/plugins/maccms-json.js",
+      "version": 1,
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8；片库偏新剧",
+      "dropIndirectLines": true,
+      "preferDirectLine": true,
+      "group": "采集站（直连）",
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "38,42",
+          "name": "短剧"
+        },
+        {
+          "id": "24",
+          "name": "纪录片"
+        },
+        {
+          "id": "41",
+          "name": "体育"
+        },
+        {
+          "id": "1,2,3,4,5",
+          "name": "动漫"
+        },
+        {
+          "id": "9,34,35,36,37",
+          "name": "综艺"
+        },
+        {
+          "id": "7,10,11,12,13,14,15,16,17,18,19,20,21,22,23,25",
+          "name": "电影"
+        },
+        {
+          "id": "26,27,28,29,30,31,32,33",
+          "name": "剧集"
+        }
+      ],
+      "list": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "lineNameCn": {
+        "modum3u8": "魔都线路"
+      }
+    },
+    {
+      "id": "xigua",
+      "name": "西瓜资源",
+      "baseUrl": "https://caiji.xgzyapi.com",
+      "script": "config/plugins/maccms-xml.js",
+      "version": 1,
+      "enabled": true,
+      "description": "XML 接口，线路直出 m3u8；港台日韩剧齐全",
+      "dropIndirectLines": true,
+      "preferDirectLine": true,
+      "group": "采集站（直连）",
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "36",
+          "name": "短剧"
+        },
+        {
+          "id": "20",
+          "name": "纪录片"
+        },
+        {
+          "id": "47",
+          "name": "体育"
+        },
+        {
+          "id": "29,30,31,32,37",
+          "name": "动漫"
+        },
+        {
+          "id": "25,26,27,28",
+          "name": "综艺"
+        },
+        {
+          "id": "6,7,8,9,10,11,12",
+          "name": "电影"
+        },
+        {
+          "id": "2,13,14,15,16,21,22,23,24",
+          "name": "剧集"
+        }
+      ],
+      "list": {
+        "path": "/api.php/provide/vod/at/xml/",
+        "query": {
+          "ac": "list",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api.php/provide/vod/at/xml/",
+        "query": {
+          "ac": "list",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api.php/provide/vod/at/xml/",
+        "query": {
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "lineNameCn": {
+        "xigua": "西瓜",
+        "xiguam3u8": "西瓜线路"
+      }
+    },
+    {
+      "id": "wsyzy",
+      "name": "无水印资源",
+      "baseUrl": "https://api.wsyzy.net",
+      "script": "config/plugins/maccms-json.js",
+      "version": 1,
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8；无水印片源",
+      "dropIndirectLines": true,
+      "preferDirectLine": true,
+      "group": "采集站（直连）",
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "54,76",
+          "name": "短剧"
+        },
+        {
+          "id": "20",
+          "name": "纪录片"
+        },
+        {
+          "id": "29,30,31,39,44,45,63",
+          "name": "动漫"
+        },
+        {
+          "id": "25,26,27,28",
+          "name": "综艺"
+        },
+        {
+          "id": "6,7,8,9,10,11,12,62,70,71",
+          "name": "电影"
+        },
+        {
+          "id": "13,14,15,16,17,18,19,23,65,72",
+          "name": "剧集"
+        }
+      ],
+      "list": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "lineNameCn": {
+        "wsym3u8": "无水印线路"
+      },
+      "searchUnsupported": true
+    },
+    {
+      "id": "hhzy",
+      "name": "豪华资源",
+      "baseUrl": "https://hhzyapi.com",
+      "script": "config/plugins/maccms-json.js",
+      "version": 1,
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8",
+      "dropIndirectLines": true,
+      "preferDirectLine": true,
+      "group": "采集站（直连）",
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "53",
+          "name": "短剧"
+        },
+        {
+          "id": "16",
+          "name": "纪录片"
+        },
+        {
+          "id": "40,41,42,44",
+          "name": "体育"
+        },
+        {
+          "id": "23,24,25,26",
+          "name": "动漫"
+        },
+        {
+          "id": "27,30,31,32,33",
+          "name": "综艺"
+        },
+        {
+          "id": "2,9,10,11,12,13,14,15,34,35,36,37",
+          "name": "电影"
+        },
+        {
+          "id": "3,4,5,6,7,20,28,50",
+          "name": "剧集"
+        }
+      ],
+      "list": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "lineNameCn": {
+        "hhyun": "豪华云",
+        "hhm3u8": "豪华线路"
+      }
+    },
+    {
+      "id": "uku",
+      "name": "U酷资源",
+      "baseUrl": "https://api.ukuapi88.com",
+      "script": "config/plugins/maccms-json.js",
+      "version": 1,
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8",
+      "dropIndirectLines": true,
+      "preferDirectLine": true,
+      "group": "采集站（直连）",
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "32",
+          "name": "短剧"
+        },
+        {
+          "id": "24",
+          "name": "纪录片"
+        },
+        {
+          "id": "4,20",
+          "name": "动漫"
+        },
+        {
+          "id": "3",
+          "name": "综艺"
+        },
+        {
+          "id": "6,7,8,9,10,11,12,33,34",
+          "name": "电影"
+        },
+        {
+          "id": "2,13,14,15,16,21,22,23",
+          "name": "剧集"
+        }
+      ],
+      "list": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "lineNameCn": {
+        "ukyun": "U酷云"
+      }
+    },
+    {
+      "id": "zuida",
+      "name": "最大资源",
+      "baseUrl": "https://api.zuidapi.com",
+      "script": "config/plugins/maccms-json.js",
+      "version": 1,
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8；片库量最大之一",
+      "dropIndirectLines": true,
+      "preferDirectLine": true,
+      "group": "采集站（直连）",
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "54,75",
+          "name": "短剧"
+        },
+        {
+          "id": "20",
+          "name": "纪录片"
+        },
+        {
+          "id": "49,50",
+          "name": "体育"
+        },
+        {
+          "id": "29,30,31,39,44,45,63",
+          "name": "动漫"
+        },
+        {
+          "id": "25,26,27,28",
+          "name": "综艺"
+        },
+        {
+          "id": "6,7,8,9,10,11,12,62,70,71",
+          "name": "电影"
+        },
+        {
+          "id": "13,14,15,16,17,18,19,23,65,72",
+          "name": "剧集"
+        }
+      ],
+      "list": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "lineNameCn": {
+        "zuidam3u8": "最大线路"
+      }
+    },
+    {
+      "id": "zy360",
+      "name": "360资源",
+      "baseUrl": "https://360zyzz.com",
+      "script": "config/plugins/maccms-json.js",
+      "version": 1,
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8；含漫剧",
+      "dropIndirectLines": true,
+      "preferDirectLine": true,
+      "group": "采集站（直连）",
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "46",
+          "name": "短剧"
+        },
+        {
+          "id": "27",
+          "name": "纪录片"
+        },
+        {
+          "id": "41",
+          "name": "体育"
+        },
+        {
+          "id": "29,38,39,40",
+          "name": "动漫"
+        },
+        {
+          "id": "34,35,36,37",
+          "name": "综艺"
+        },
+        {
+          "id": "6,7,8,9,10,11,12,20,22,23,24,25,26,28,45",
+          "name": "电影"
+        },
+        {
+          "id": "13,14,15,16,30,31,32,33",
+          "name": "剧集"
+        }
+      ],
+      "list": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "lineNameCn": {
+        "360zy": "360线路"
+      }
+    },
+    {
+      "id": "maotai",
+      "name": "茅台资源",
+      "baseUrl": "https://caiji.maotaizy.cc",
+      "script": "config/plugins/maccms-json.js",
+      "version": 1,
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8",
+      "dropIndirectLines": true,
+      "preferDirectLine": true,
+      "group": "采集站（直连）",
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "37,54",
+          "name": "短剧"
+        },
+        {
+          "id": "5,57",
+          "name": "纪录片"
+        },
+        {
+          "id": "36,38,39",
+          "name": "体育"
+        },
+        {
+          "id": "4,20,30,31,32,33,56",
+          "name": "动漫"
+        },
+        {
+          "id": "3,25,26,27,28",
+          "name": "综艺"
+        },
+        {
+          "id": "1,6,7,8,9,10,11,12,50",
+          "name": "电影"
+        },
+        {
+          "id": "2,13,14,15,16,21,22,23,24,45",
+          "name": "剧集"
+        }
+      ],
+      "list": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "lineNameCn": {
+        "mtm3u8": "茅台线路",
+        "mtyun": "茅台云"
+      },
+      "searchUnsupported": true
+    },
+    {
+      "id": "niuniu",
+      "name": "牛牛资源",
+      "baseUrl": "https://api.niuniuzy.me",
+      "script": "config/plugins/maccms-json.js",
+      "version": 1,
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8；日番更新快",
+      "dropIndirectLines": true,
+      "preferDirectLine": true,
+      "group": "采集站（直连）",
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "54,75",
+          "name": "短剧"
+        },
+        {
+          "id": "20",
+          "name": "纪录片"
+        },
+        {
+          "id": "49,50",
+          "name": "体育"
+        },
+        {
+          "id": "29,30,31,39,44,45,63",
+          "name": "动漫"
+        },
+        {
+          "id": "25,26,27,28",
+          "name": "综艺"
+        },
+        {
+          "id": "6,7,8,9,10,11,12,62,70,71",
+          "name": "电影"
+        },
+        {
+          "id": "13,14,15,16,17,18,19,23,65,72",
+          "name": "剧集"
+        }
+      ],
+      "list": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "lineNameCn": {
+        "nnm3u8": "牛牛线路"
+      },
+      "searchUnsupported": true
+    },
+    {
+      "id": "mg",
+      "name": "MG资源",
+      "baseUrl": "https://caiji.mgzyapi.com",
+      "script": "config/plugins/maccms-json.js",
+      "version": 1,
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8",
+      "dropIndirectLines": true,
+      "preferDirectLine": true,
+      "group": "采集站（直连）",
+      "categories": [
+        {
+          "id": "",
+          "name": "推荐"
+        },
+        {
+          "id": "60",
+          "name": "短剧"
+        },
+        {
+          "id": "64",
+          "name": "纪录片"
+        },
+        {
+          "id": "45,46,47,48,49,72",
+          "name": "动漫"
+        },
+        {
+          "id": "41,42,43,44",
+          "name": "综艺"
+        },
+        {
+          "id": "25,26,27,28,29,30,31,58,61,81",
+          "name": "电影"
+        },
+        {
+          "id": "33,34,35,36,37,38,39,40,82",
+          "name": "剧集"
+        }
+      ],
+      "list": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "t": "{category}",
+          "pg": "{page}"
+        }
+      },
+      "search": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "{keyword}",
+          "pg": "{page}"
+        }
+      },
+      "detail": {
+        "path": "/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "{id}"
+        }
+      },
+      "lineNameCn": {
+        "mgtv": "MG线路"
+      }
+    },
+    {
       "id": "yuny",
       "name": "云影",
       "baseUrl": "https://www.yuny.app",

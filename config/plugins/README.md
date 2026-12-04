@@ -360,7 +360,7 @@ function sign(req) {
 几个必须知道的边界：
 
 - **这是清单级开关，不能按请求单独开**。挑战 cookie 是上一次请求下发的，两次请求若不同步就跟不上。
-- **默认关闭**。没开的源行为完全不变，不影响现有那 20 个源。
+- **默认关闭**。没开的源行为完全不变，不影响现有那批源。
 - **它不是「放行凭证」**。脚本依然**不能**自己设置 `Cookie` / `Authorization`（3.5 那条限制不变）。区别在于：脚本注入凭证 = 把密钥写进公开仓库；宿主回送服务端下发的 cookie = 正常的会话机制，两者本质不同。
 - **只按 host 匹配，不校验 path**。挑战 cookie 落 `Path=/` 而目标路径是 `/vodsearch/…`，严格按 path 过滤反而会漏带。
 - **不做持久化**。进程重启后重新握手一次，成本就是一次 403。
@@ -468,7 +468,7 @@ function parseResolve(body, ctx) → { url: "http://..." }   // 配了 resolve �
 
 ```bash
 cd code/flutter_app
-# 18 个源的配置整体校验（id 重复 / 脚本路径 / signEntry / 死循环）
+# 30 个源的配置整体校验（id 重复 / 脚本路径 / signEntry / 死循环）
 flutter test test/plugin_index_validation_test.dart
 # 单个源的解析脚本（QuickJS 真实引擎 + 真实抓包夹具）
 flutter test test/maccms_html_plugin_test.dart test/jisu_plugin_script_test.dart \
