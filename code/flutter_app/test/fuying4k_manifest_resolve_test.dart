@@ -39,7 +39,10 @@ void main() {
       params: <String, String>{'url': page, 'id': '2650', 'episode': '1'},
     );
 
-    expect(p.url, startsWith('https://kuyingju.cc/api/fuyingapi.php?'));
+    // 不写死域名：这个站的线路域名换得比别的源勤（2026-12-07 就整站换过一次，
+    // 老域名 kuyingju.cc 被站方标记「未开通」，接口全 404）。断言「拼到当前
+    // baseUrl 上」即可，别让换域名本身把测试弄红。
+    expect(p.url, startsWith('${manifest.baseUrl}/api/fuyingapi.php?'));
     final q = Uri.parse(p.url).queryParameters;
     expect(q['fy'], '4k');
     // 关键：解码回来必须与原地址逐字符相同（`==` `.html?spm=` 一个都不能丢）
@@ -86,6 +89,21 @@ void main() {
       req: manifest.resolveRequest!,
       params: <String, String>{'url': 'https://www.iqiyi.com/v_1.html'},
     );
-    expect(p.headers['Referer'], 'https://kuyingju.cc/');
+    // Referer 必须跟主域名同源。写成旧域名时上游看到的是「来自别处」，
+    // 这类站对来源敏感，排查起来只会怀疑签名。
+    expect(p.headers['Referer'], '${manifest.baseUrl}/');
+  });
+
+  test('备用域名可用且去重（换线时宿主能自动切）', () {
+    final bases = manifest.baseCandidates;
+    expect(bases.first, manifest.baseUrl, reason: '主域名必须排在第一个');
+    expect(bases.length, greaterThan(1),
+        reason: '4K路线常年换域名，至少要留一个备用根地址');
+    expect(bases.toSet().length, bases.length, reason: '候选里不能有重复域名');
+    for (final b in bases) {
+      final u = Uri.parse(b);
+      expect(u.scheme, 'https', reason: '候选只允许 https：$b');
+      expect(u.host, isNotEmpty, reason: '候选缺主机名：$b');
+    }
   });
 }

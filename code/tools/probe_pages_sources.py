@@ -26,7 +26,9 @@ UA = (
 PROXY = {"http": "http://127.0.0.1:2300", "https": "http://127.0.0.1:2300"}
 
 CANDIDATES = [
-    ("fuying4k", "4K路线", "https://kuyingju.cc/api/fuyingapi.php?fy=4k", "json"),
+    # 4K路线的域名会换（2026-12-07 从 kuyingju.cc 换到 feikuju.com）。
+    # 这份清单只用于粗探活，正式换域名请跑 code/tools/check_fuying4k.py。
+    ("fuying4k", "4K路线", "https://feikuju.com/api/fuyingapi.php?fy=4k", "json"),
     ("hongniu", "红牛资源", "https://www.hongniuzy2.com/api.php/provide/vod", "json"),
     ("mdzy", "魔都资源", "https://www.mdzyapi.com/api.php/provide/vod", "json"),
     ("xinlang", "新浪资源", "https://api.xinlangapi.com/xinlangapi.php/provide/vod", "json"),

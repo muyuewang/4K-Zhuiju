@@ -1843,16 +1843,16 @@
     {
       "id": "fuying4k",
       "name": "4K路线",
-      "baseUrl": "https://kuyingju.cc",
+      "baseUrl": "https://feikuju.com",
       "script": "config/plugins/fuying4k.js",
-      "version": 1,
+      "version": 2,
       "enabled": true,
       "description": "腾讯/芒果/优酷/爱奇艺/B站平台合集，点播时二次解析出真地址；腾讯、芒果常见 4K；无弹幕",
       "group": "常用",
       "preferDirectLine": false,
       "defaultHeaders": {
         "Accept": "application/json",
-        "Referer": "https://kuyingju.cc/",
+        "Referer": "https://feikuju.com/",
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
       },
       "lineNameCn": {
@@ -1941,7 +1941,11 @@
           "fy": "4k",
           "url": "{url}"
         }
-      }
+      },
+      "baseUrlFallbacks": [
+        "https://kyj1.cc",
+        "https://kuyingju.top"
+      ]
     },
     {
       "id": "kanju",
