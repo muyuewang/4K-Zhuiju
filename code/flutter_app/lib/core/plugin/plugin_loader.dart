@@ -95,8 +95,33 @@ class LoadedPlugin {
 }
 
 class PluginLoader {
-  PluginLoader._();
+  PluginLoader._({
+    Future<String?> Function(String url)? getOverride,
+    List<String>? mirrorsOverride,
+    Future<void> Function(String value)? persistOverride,
+  })  : _getOverride = getOverride,
+        _mirrorsOverride = mirrorsOverride,
+        _persistOverride = persistOverride;
+
+  /// Isolated loader with fake I/O for deterministic race regression tests.
+  @visibleForTesting
+  PluginLoader.forTesting({
+    required Future<String?> Function(String url) get,
+    required List<String> mirrors,
+    Future<void> Function(String value)? persist,
+  }) : this._(
+          getOverride: get,
+          mirrorsOverride: mirrors,
+          persistOverride: persist,
+        );
+
   static final PluginLoader instance = PluginLoader._();
+
+  final Future<String?> Function(String url)? _getOverride;
+  final List<String>? _mirrorsOverride;
+  final Future<void> Function(String value)? _persistOverride;
+  int _refreshGeneration = 0;
+  Future<void> _persistTail = Future<void>.value();
 
   static const String _prefKey = 'app.plugins.v1';
 
@@ -157,17 +182,17 @@ class PluginLoader {
   Dio? _dio;
 
   Dio _client() => _dio ??= Dio(BaseOptions(
-          connectTimeout: _timeout,
-          receiveTimeout: _timeout,
-          // 状态码自己判，避免 404 也抛异常、多一层 try
-          validateStatus: (_) => true,
-          responseType: ResponseType.plain,
-          headers: {
-            // GitHub 系对无 UA 的请求会 403
-            'User-Agent': '4KZhuiju/plugin-loader',
-            'Accept': '*/*',
-          },
-        ));
+        connectTimeout: _timeout,
+        receiveTimeout: _timeout,
+        // 状态码自己判，避免 404 也抛异常、多一层 try
+        validateStatus: (_) => true,
+        responseType: ResponseType.plain,
+        headers: {
+          // GitHub 系对无 UA 的请求会 403
+          'User-Agent': '4KZhuiju/plugin-loader',
+          'Accept': '*/*',
+        },
+      ));
 
   /// 读本地缓存并**立即可用**。启动时最先调。
   ///
@@ -239,21 +264,26 @@ class PluginLoader {
   /// index.json——表现是「提示已更新，源却没变」，用户完全没法自己修。
   /// 强制刷新改用微秒时间戳，每次 URL 都不同，CDN 必然回源。
   Future<bool> refresh({bool force = false}) async {
+    // 新触发的刷新拥有最终发言权。旧请求允许自然结束，但不得再写状态、
+    // 缓存或注册表；这覆盖启动后台刷新与用户手动强刷重叠的情况。
+    final generation = ++_refreshGeneration;
     lastError = null;
 
     final stamp = cacheBustStamp(force: force);
     final indexPath = '$kPluginConfigDir/index.json?t=$stamp';
 
     // 上一轮成功的镜像优先试（省掉一次注定失败的等待），然后是完整列表。
+    final mirrors = _mirrorsOverride ?? kMirrors;
     final order = <String>[
       if (_activeMirror != null) _activeMirror!,
-      ...kMirrors.where((m) => m != _activeMirror),
+      ...mirrors.where((m) => m != _activeMirror),
     ];
 
     for (final mirror in order) {
       final sw = Stopwatch()..start();
       try {
         final indexBody = await _get('$mirror$indexPath');
+        if (!_isCurrentRefresh(generation)) return false;
         if (indexBody == null) continue;
 
         final decoded = jsonDecode(indexBody);
@@ -290,6 +320,7 @@ class PluginLoader {
         // 19 个源 → 9 个不同脚本，省的 10 次请求是纯赚。
         final paths = uniqueScriptPaths(manifests);
         final batch = await _downloadAll(mirror, stamp, paths);
+        if (!_isCurrentRefresh(generation)) return false;
 
         // 第三步：把正文装配回各条源（同一脚本的多个源共用同一份正文）。
         final loaded = <LoadedPlugin>[];
@@ -311,6 +342,10 @@ class PluginLoader {
           continue;
         }
 
+        if (!_isCurrentRefresh(generation)) return false;
+        await _persist(generation, mirror, loaded);
+        if (!_isCurrentRefresh(generation)) return false;
+
         _activeMirror = mirror;
         _refreshedFromRemote = true;
         _usedCache = false;
@@ -321,11 +356,11 @@ class PluginLoader {
           lastError = '${errors.length} 条被跳过：${errors.first}';
           debugPrint('[PLUGIN] $lastError');
         }
-        await _persist();
         debugPrint('[PLUGIN] loaded ${loaded.length} from $mirror '
             '(${paths.length} scripts, ${sw.elapsedMilliseconds}ms)');
         return true;
       } catch (e) {
+        if (!_isCurrentRefresh(generation)) return false;
         lastError = '$mirror: $e';
         debugPrint('[PLUGIN] $mirror failed: $e');
       }
@@ -410,7 +445,11 @@ class PluginLoader {
     return batch;
   }
 
+  bool _isCurrentRefresh(int generation) => generation == _refreshGeneration;
+
   Future<String?> _get(String url) async {
+    final override = _getOverride;
+    if (override != null) return override(url);
     final resp = await _client().get<String>(url);
     if (resp.statusCode != 200) {
       debugPrint('[PLUGIN] $url -> HTTP ${resp.statusCode}');
@@ -421,18 +460,35 @@ class PluginLoader {
     return data;
   }
 
-  Future<void> _persist() async {
+  Future<void> _persist(
+    int generation,
+    String mirror,
+    List<LoadedPlugin> plugins,
+  ) async {
+    // 串行落盘，且写之前再核代次。较早刷新即使先完成网络、晚进入写缓存，
+    // 也不能把较新的配置覆盖掉。
+    final previous = _persistTail;
+    final completer = Completer<void>();
+    _persistTail = completer.future;
+    await previous;
     try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.setString(
-        _prefKey,
-        jsonEncode(<String, dynamic>{
-          'mirror': _activeMirror,
-          'plugins': _plugins.map((e) => e.toJson()).toList(),
-        }),
-      );
+      if (!_isCurrentRefresh(generation)) return;
+      final json = jsonEncode(<String, dynamic>{
+        'mirror': mirror,
+        'plugins': plugins.map((e) => e.toJson()).toList(),
+      });
+      final override = _persistOverride;
+      if (override != null) {
+        await override(json);
+      } else {
+        final sp = await SharedPreferences.getInstance();
+        if (!_isCurrentRefresh(generation)) return;
+        await sp.setString(_prefKey, json);
+      }
     } catch (e) {
       debugPrint('[PLUGIN] persist failed: $e');
+    } finally {
+      completer.complete();
     }
   }
 

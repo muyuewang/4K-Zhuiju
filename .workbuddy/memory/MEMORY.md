@@ -122,6 +122,16 @@ GitHub 仓库 `muyuewang/4K-Zhuiju`。
   常 404「拿不到 m3u8」，几秒后重试即成功 —— 这类原话要翻成可照做的提示。
 - 画质按平台：腾讯/芒果 4K，优酷/爱奇艺 720P，B 站 mpd 480P → 线路排序
   把 bilibili 压最后。mpd 在 Android 可播（`media3-exoplayer-dash` 在依赖里）。
+- **域名会整体搬家，而且老域名不报错**：2026-12-07 全站 404，根因是站方把
+  `kuyingju.cc` 标成「未开通」——根路径照常 302，只有 `/api/fuyingapi.php`
+  404。判据在它自己的发布页 `kuyingju.cn/app.js` 的 `CONFIG.routes`。
+  换域名跑 `code/tools/check_fuying4k.py --apply`（探列表+真解析，取最快，
+  自动写 baseUrl/fallbacks/Referer 并 +1 version），别再手工试。
+- **`baseUrlFallbacks` 救不了这类 404**：`remote_js_source._fetch` 只在
+  **网络层失败**（超时/连接重置/DNS）时切域名，4xx/5xx 直接抛，怕把报错接口
+  乘以域名数重打。所以「站点主动停用域名」只能改配置，别指望它自动恢复。
+- 测试**不要写死域名**（`fuying4k_manifest_resolve_test` 已改成断言
+  `manifest.baseUrl`），否则每次换域名测试就红，还得改两处。
 
 ## 环境速查
 

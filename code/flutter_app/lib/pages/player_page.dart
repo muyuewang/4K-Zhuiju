@@ -1015,7 +1015,9 @@ class _PlayerPageState extends State<PlayerPage> {
     //   (a) 换源压根没生效（线路名没变）
     //   (b) 换源生效了，但这条线路的地址 Media Foundation 解析不了
     // 两者在界面上都表现成「正在加载视频…」，只能靠这行日志区分。
-    // 级别用 debugPrint，release 包里也不会被裁掉。
+    // 级别用 debugPrint，release 包里也不会被裁掉。完整地址照写，
+    // AppLog 会在进入控制台/内存/文件之前把 query 里的签名凭据脱敏；
+    // 保留 url= 前缀是为了排查时能一眼看到「换源后地址确实变了」。
     debugPrint('[PLAY] src=${_cur.sourceCn.isNotEmpty ? _cur.sourceCn : _cur.source}'
         ' tip=$_tip ep=${_cur.episode} url=$url');
 

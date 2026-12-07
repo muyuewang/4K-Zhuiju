@@ -89,7 +89,14 @@ class LogEntry {
 
 /// 日志中心。全局单例，[init] 之后所有 `debugPrint` 都会进来。
 class AppLog {
-  AppLog._();
+  AppLog._() : _maxFileBytes = maxFileBytes;
+
+  /// 文件通道测试构造器，不安装全局 debugPrint 拦截。
+  @visibleForTesting
+  AppLog.forTesting(File file, {int maxBytes = maxFileBytes})
+      : _file = file,
+        _fileReady = true,
+        _maxFileBytes = maxBytes;
 
   /// 内存里保留的条数。
   ///
@@ -123,6 +130,8 @@ class AppLog {
   bool _fileReady = false;
   File? _file;
   DebugPrintCallback? _originalPrint;
+  final int _maxFileBytes;
+  Future<void> _flushTail = Future<void>.value();
 
   /// 本次会话是否成功落盘。false 表示只有内存日志（UI 要据此提示用户）。
   bool get fileEnabled => _fileReady;
@@ -167,9 +176,12 @@ class AppLog {
   /// **必须把内容交回原实现**，否则控制台输出会消失——
   /// 开发时 `flutter run` 看不到日志，等于把现有的开发体验弄坏。
   static void _handlePrint(String? message, {int? wrapWidth}) {
-    instance._originalPrint?.call(message, wrapWidth: wrapWidth);
-    if (message == null || message.isEmpty) return;
-    instance.capture('D', _tagOf(message), message);
+    // 先脱敏再转发：控制台输出和落盘用的是同一份安全文本。
+    // 不能只改落盘——开发时 `flutter run` 的 stdout 同样会被复制走。
+    final safe = message == null ? null : redactUrlQueries(message);
+    instance._originalPrint?.call(safe, wrapWidth: wrapWidth);
+    if (safe == null || safe.isEmpty) return;
+    instance.capture('D', _tagOf(safe), safe);
   }
 
   /// 从 `[PLUGIN] xxx` / `[CFG] xxx` 这类前缀里取标签。
@@ -221,6 +233,102 @@ class AppLog {
     }
   }
 
+  /// URL query 里默认不当写进诊断日志的键。
+  ///
+  /// 播放地址常带短时签名（`token` / `sign` / `expires`），一旦日志被
+  /// 用户复制出去，链接在有效期内就等于交出去了。这里按 key 脱敏、
+  /// 保留 scheme/host/path 和非敏感参数——排障需要知道「打到哪个域名、
+  /// 哪条线路」，但不需要知道签名原文。
+  static const Set<String> _sensitiveQueryKeys = <String>{
+    'token',
+    'access_token',
+    'accesskey',
+    'access_key',
+    'apikey',
+    'api_key',
+    'refresh_token',
+    'refreshtoken',
+    'authorization',
+    'auth',
+    'signature',
+    'sign',
+    'sig',
+    'secret',
+    'password',
+    'pwd',
+    'credential',
+    'credentials',
+    'session',
+    'sessionid',
+    'sid',
+    'ticket',
+    'key',
+    'expiry',
+    'expires',
+    'expire',
+    'exp',
+    'timestamp',
+    'ts',
+    'nonce',
+    'iv',
+    'salt',
+  };
+
+  /// 只匹配带 scheme 的 URL，避免把普通 `a=1&b=2` 文本当成链接改掉。
+  static final RegExp _urlPattern =
+      RegExp(r'\b[A-Za-z][A-Za-z0-9+.-]*://[^\s<>"\x27]+');
+
+  /// 行尾常见标点不属于 URL 本身。
+  static final RegExp _trailingPunct = RegExp(r'[.,;:!?，。；：！？、）)\]】}]$');
+
+  /// 把 URL query 中的敏感值换成 `***`，key 与结构保持不变。
+  ///
+  /// 公开出来是为了给 `_handlePrint` 和旧日志文件的导出共用同一套规则：
+  /// 只清新日志不够，用户导出的 `app.log` 历史里可能还有旧版本写下的
+  /// 完整签名链接。
+  @visibleForTesting
+  static String redactUrlQueries(String text) {
+    return text.replaceAllMapped(_urlPattern, (m) => _redactOneUrl(m.group(0)!));
+  }
+
+  static String _redactOneUrl(String raw) {
+    var url = raw;
+    var suffix = '';
+    // 日志里 URL 后面常紧跟 `)` 或中文句号，先摘掉再处理，最后原样补回。
+    while (_trailingPunct.hasMatch(url)) {
+      suffix = url.substring(url.length - 1) + suffix;
+      url = url.substring(0, url.length - 1);
+    }
+    final q = url.indexOf('?');
+    if (q < 0) return raw;
+
+    final head = url.substring(0, q);
+    var tail = url.substring(q + 1);
+    var fragment = '';
+    final hash = tail.indexOf('#');
+    if (hash >= 0) {
+      fragment = tail.substring(hash);
+      tail = tail.substring(0, hash);
+    }
+
+    final redacted = tail.split('&').map((part) {
+      final eq = part.indexOf('=');
+      final key = eq < 0 ? part : part.substring(0, eq);
+      // 畸形百分号编码不能把日志系统自己搞崩；原样 key 也足以命中
+      // `token` / `sign` 这类常见写法。
+      String decoded;
+      try {
+        decoded = Uri.decodeComponent(key).toLowerCase();
+      } catch (_) {
+        decoded = key.toLowerCase();
+      }
+      if (_sensitiveQueryKeys.contains(decoded)) return '$key=***';
+      return part;
+    }).join('&');
+
+    return '$head?$redacted$fragment$suffix';
+  }
+
   /// 清理不该进日志的内容。
   ///
   /// ## 为什么必须有这一步
@@ -230,11 +338,14 @@ class AppLog {
   ///   1. 日志文件会膨胀到几十 MB，用户没法发出来；
   ///   2. 签名/指纹属于「不该随手发出去」的内容。
   ///
-  /// 处理方式：超长无空格串（base64/hex 的典型形态）留头尾各 24 字符，
-  /// 中间省略。**不做正则替换整段**——那会误伤正常的中文长句。
+  /// 处理方式：URL 凭据先按 key 脱敏；超长无空格串（base64/hex 的典型
+  /// 形态）留头尾各 24 字符，中间省略。**不做正则替换整段**——那会误伤
+  /// 正常的中文长句。
   static String sanitize(String text) {
     const int lineMax = 800;
-    var out = text;
+    // URL 脱敏必须在 800 字截断之前：否则签名可能被截在半截，
+    // 脱敏正则看不到完整的 key/value，敏感串就留在日志里了。
+    var out = redactUrlQueries(text);
 
     // 单条过长直接截断（正常日志不会有 800 字符的行）
     if (out.length > lineMax) {
@@ -297,6 +408,20 @@ class AppLog {
 
   /// 把待写内容刷到磁盘。可安全重复调用。
   Future<void> flush() async {
+    // 定时器、错误日志和导出可能同时触发 flush。串行化后再取 pending，
+    // 防止两个 append 与轮转同时操作同一文件。
+    final previous = _flushTail;
+    final completer = Completer<void>();
+    _flushTail = completer.future;
+    await previous;
+    try {
+      await _flushPending();
+    } finally {
+      completer.complete();
+    }
+  }
+
+  Future<void> _flushPending() async {
     if (_pending.isEmpty) return;
     final f = _file;
     if (f == null) {
@@ -315,7 +440,7 @@ class AppLog {
       for (final e in batch) {
         buf.writeln(e.fullLine);
       }
-      await f.writeAsString(buf.toString(), mode: FileMode.append, flush: true);
+      await _appendWithRotation(f, buf.toString());
     } catch (e) {
       // 写失败（磁盘满/被占用）不重试不抛：重试会形成死循环，
       // 抛出去会把调用方（可能是 UI 线程）带崩。
@@ -323,6 +448,55 @@ class AppLog {
       _fileReady = false;
       _originalPrint?.call('[LOG] 写日志失败，已降级为内存模式：$e');
     }
+  }
+
+  Future<void> _appendWithRotation(File file, String text) async {
+    final bytes = utf8.encode(text);
+    if (bytes.isEmpty) return;
+
+    final exists = await file.exists();
+    final length = exists ? await file.length() : 0;
+    final shouldRotate = length > 0 && length + bytes.length > _maxFileBytes;
+    if (shouldRotate) {
+      final name = file.uri.pathSegments.isEmpty
+          ? 'app.log'
+          : file.uri.pathSegments.last;
+      final dot = name.lastIndexOf('.');
+      final backupName = dot > 0
+          ? '${name.substring(0, dot)}.1${name.substring(dot)}'
+          : '$name.1';
+      final backup =
+          File('${file.parent.path}${Platform.pathSeparator}$backupName');
+      if (await backup.exists()) {
+        await backup.delete();
+      }
+      if (await file.exists()) {
+        await file.rename(backup.path);
+      }
+    }
+
+    // 极端情况下一个待写批次本身就超过上限，只保留最新的完整日志行。
+    // 正常生产路径下每条日志最多 800 字符，2 MB 上限远大于单条日志。
+    var payload = text;
+    var payloadBytes = bytes;
+    if (payloadBytes.length > _maxFileBytes) {
+      final kept = <String>[];
+      var keptBytes = 0;
+      final lines = const LineSplitter().convert(text);
+      for (final line in lines.reversed) {
+        final one = '$line\n';
+        final oneBytes = utf8.encode(one);
+        if (oneBytes.length > _maxFileBytes ||
+            keptBytes + oneBytes.length > _maxFileBytes) {
+          break;
+        }
+        kept.insert(0, one);
+        keptBytes += oneBytes.length;
+      }
+      payload = kept.join();
+      payloadBytes = utf8.encode(payload);
+    }
+    await file.writeAsBytes(payloadBytes, mode: FileMode.append, flush: true);
   }
 
   /// 导出全部日志为一个字符串（给「复制」「保存」用）。
@@ -345,7 +519,10 @@ class AppLog {
     try {
       final f = _file;
       if (f != null && await f.exists()) {
-        final text = await f.readAsString();
+        // 旧版本写的日志可能还带着完整播放签名。导出是用户主动分享的
+        // 动作，必须先过一遍同一套 query 脱敏；这里不能用 sanitize()，
+        // 它会把整份历史按单行 800 字截断。
+        final text = redactUrlQueries(await f.readAsString());
         if (text.isNotEmpty) {
           buf.writeln('===== 文件历史 =====');
           buf.writeln(text);
@@ -366,7 +543,9 @@ class AppLog {
   static String _platformLabel() {
     if (Platform.isAndroid) return 'Android ${Platform.operatingSystemVersion}';
     if (Platform.isIOS) return 'iOS ${Platform.operatingSystemVersion}';
-    if (isDesktop) return '${Platform.operatingSystem} ${Platform.operatingSystemVersion}';
+    if (isDesktop) {
+      return '${Platform.operatingSystem} ${Platform.operatingSystemVersion}';
+    }
     return Platform.operatingSystem;
   }
 }

@@ -10,6 +10,7 @@
 /// POST 变 GET），而这一切都不会有任何报错。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -51,7 +52,8 @@ LoadedPlugin _mk({String id = 'js_a', bool enabled = true}) {
     },
   })!;
   expect(m.validate(), isNull, reason: '测试夹具本身要合法');
-  return LoadedPlugin(manifest: m, script: 'function parseList(){return {"items":[]}}');
+  return LoadedPlugin(
+      manifest: m, script: 'function parseList(){return {"items":[]}}');
 }
 
 void main() {
@@ -101,12 +103,14 @@ void main() {
         123,
         <String, dynamic>{}, // 空 map
         <String, dynamic>{'manifest': null, 'script': 'x'},
-        <String, dynamic>{'manifest': {'id': 'x'}, 'script': 'y'}, // 清单残缺
+        <String, dynamic>{
+          'manifest': {'id': 'x'},
+          'script': 'y'
+        }, // 清单残缺
         <String, dynamic>{'manifest': _mk().manifest.toJson(), 'script': ''},
         <String, dynamic>{'manifest': _mk().manifest.toJson(), 'script': 123},
       ]) {
-        expect(LoadedPlugin.fromJson(bad), isNull,
-            reason: '应跳过坏缓存：$bad');
+        expect(LoadedPlugin.fromJson(bad), isNull, reason: '应跳过坏缓存：$bad');
       }
     });
 
@@ -125,7 +129,8 @@ void main() {
       // 原始地址在国内不通（实测 HTTP 000），必须排在最后当兜底
       expect(mirrors.last, startsWith('https://raw.githubusercontent.com/'));
       for (var i = 0; i < mirrors.length - 1; i++) {
-        expect(mirrors[i].contains('ghproxy') || mirrors[i].contains('gh-proxy'),
+        expect(
+            mirrors[i].contains('ghproxy') || mirrors[i].contains('gh-proxy'),
             isTrue,
             reason: '第 ${i + 1} 个应是国内镜像：${mirrors[i]}');
       }
@@ -201,6 +206,44 @@ void main() {
       final paths = PluginLoader.uniqueScriptPaths(ms);
       expect(paths.length, lessThan(ms.length),
           reason: '${ms.length} 个源理应共用脚本，去重后仍等于源数量说明去重没生效');
+    });
+  });
+
+  group('刷新并发保护', () {
+    test('较早发起但较晚返回的刷新不能覆盖较新结果', () async {
+      final oldScript = Completer<String?>();
+      var scriptRequests = 0;
+      final persisted = <String>[];
+      final loader = PluginLoader.forTesting(
+        mirrors: const ['https://mirror.example/'],
+        get: (url) async {
+          if (url.contains('/index.json?')) {
+            final id = scriptRequests == 0 ? 'old_refresh' : 'new_refresh';
+            return jsonEncode({
+              'plugins': [_mk(id: id).manifest.toJson()],
+            });
+          }
+          scriptRequests++;
+          if (scriptRequests == 1) return oldScript.future;
+          return 'new script';
+        },
+        persist: (value) async => persisted.add(value),
+      );
+
+      final older = loader.refresh(force: true);
+      // Ensure old request is waiting on its script before starting the newer one.
+      await Future<void>.delayed(Duration.zero);
+      expect(scriptRequests, 1);
+
+      final newer = loader.refresh(force: true);
+      expect(await newer, isTrue);
+      oldScript.complete('old script');
+      expect(await older, isFalse);
+
+      expect(loader.plugins.map((p) => p.id), ['new_refresh']);
+      expect(persisted, hasLength(1));
+      expect(jsonDecode(persisted.single)['plugins'][0]['manifest']['id'],
+          'new_refresh');
     });
   });
 

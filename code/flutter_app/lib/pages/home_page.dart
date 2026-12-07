@@ -117,6 +117,16 @@ class _HomePageState extends State<HomePage>
   /// 两个页面会争夺焦点，光标可能跑到看不见的隔壁 Tab。见 PagedGrid。
   int _tabIndex = 0;
 
+  /// 上一次构建分类条时的源快照。
+  ///
+  /// 后台刷新会成功 `apply()` 一份同 id、同分类的新配置。注册表按语义
+  /// 必须通知（否则换域名不生效），但首页不该因此回第一个分类、丢掉
+  /// 已翻的页和滚动位置。监听触发时 `registry.now` 已是新对象，拿不到
+  /// 旧分类，只能在监听之前留一份快照。
+  String _boundSourceId = '';
+  List<String> _boundCategoryIds = const <String>[];
+  bool _boundHasFeed = false;
+
   /// TV 下已经访问过的分类下标。
   ///
   /// TV 布局用 IndexedStack 而不是 TabBarView（见 _buildTv 的说明），
@@ -128,29 +138,119 @@ class _HomePageState extends State<HomePage>
   @override
   void initState() {
     super.initState();
+    _rememberSource(SourceRegistry.instance.now);
     _tab.addListener(_onTabChanged);
     SourceRegistry.instance.current.addListener(_onSourceChanged);
   }
 
-  /// 切源后必须做三件事，少一件就会串源：
-  ///   1. 重建 TabController（分类条数/名字都可能变）
-  ///   2. 把所有网格的 key 换掉，强制丢弃上一源的列表与页码
-  ///   3. 下标归零，避免停在超出新分类范围的 Tab 上
+  /// 记下当前源的分类骨架，供下一次 `current` 通知判断是「后台更新」
+  /// 还是「用户切源」。只记 id 和能力，不记对象：插件刷新每次都会构造
+  /// 新的 `RemoteJsSource`，对象比较必然不同。
+  void _rememberSource(DataSource s) {
+    _boundSourceId = s.id;
+    _boundCategoryIds = s.categories.map((c) => c.id).toList(growable: false);
+    _boundHasFeed = s is SectionedFeed;
+  }
+
+  static bool _sameIds(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// 注册表的 `current` 变化有两种，必须分开处理：
+  ///
+  ///   1. **同一源的后台刷新**：配置里同 id 换实例（域名/脚本可能变了）。
+  ///      这时要重建 FeedView 让它拿到新 loader，但不能把用户从当前
+  ///      分类踢回第一页，也不能丢掉已翻的页和滚动位置。
+  ///   2. **真正切源 / 配置结构变了**：分类条可能完全不同，旧列表属于
+  ///      另一个源，必须重建控制器并丢弃旧 key，避免串源。
+  ///
+  /// 旧实现把所有情况都走第 2 条，于是启动后台刷新完成时用户会莫名
+  /// 回到「推荐」；main.dart 注释里「不动当前页面」的说法并不成立。
   void _onSourceChanged() {
     if (!mounted) return;
-    _tab.removeListener(_onTabChanged);
-    _tab.dispose();
+    final now = SourceRegistry.instance.now;
+    final newIds = now.categories.map((c) => c.id).toList(growable: false);
+    final newHasFeed = now is SectionedFeed;
+
+    final sameSource = now.id == _boundSourceId &&
+        _boundHasFeed == newHasFeed;
+    final sameShape = sameSource && _sameIds(_boundCategoryIds, newIds);
+
+    // 旧下标对应的分类 id。按 id 而不是按下标映射，分类重排时列表状态
+    // 才能跟着正确的分类走，不会把「电影」的滚动态套到「剧集」上。
+    final oldIndex = _tabIndex < _boundCategoryIds.length ? _tabIndex : 0;
+    final selectedId = oldIndex < _boundCategoryIds.length
+        ? _boundCategoryIds[oldIndex]
+        : '';
+    final newIndexOf = <String, int>{};
+    for (var i = 0; i < newIds.length; i++) {
+      newIndexOf.putIfAbsent(newIds[i], () => i);
+    }
+    // 真正换源时分类 id 只是巧合相同，含义未必一样（'1' 在 A 源是
+    // 电影、在 B 源可能是剧集），必须回到第一页；只有同一源的后台
+    // 刷新才按分类 id 恢复选中项。
+    var newIndex = 0;
+    if (sameSource) {
+      newIndex = sameShape ? oldIndex : (newIndexOf[selectedId] ?? 0);
+    }
+    if (newIndex >= newIds.length) newIndex = 0;
+
+    final nextKeys = <int, GlobalKey<PagedGridState>>{};
+    final nextFeedKeys = <int, GlobalKey<FeedViewState>>{};
+    final nextVisited = <int>{};
+    if (sameSource) {
+      void remap<K extends State<StatefulWidget>>(
+        Map<int, GlobalKey<K>> from,
+        Map<int, GlobalKey<K>> to,
+      ) {
+        from.forEach((i, key) {
+          if (i >= _boundCategoryIds.length) return;
+          final mapped = newIndexOf[_boundCategoryIds[i]];
+          if (mapped != null) to[mapped] = key;
+        });
+      }
+      remap(_keys, nextKeys);
+      remap(_feedKeys, nextFeedKeys);
+      for (final i in _visited) {
+        if (i >= _boundCategoryIds.length) continue;
+        final mapped = newIndexOf[_boundCategoryIds[i]];
+        if (mapped != null) nextVisited.add(mapped);
+      }
+    } else {
+      nextVisited.add(0);
+    }
+    nextVisited.add(newIndex);
+
+    // 分类条长度或选中项变了才换控制器；纯刷新保留同一个控制器，
+    // 它的 index 与 _tabIndex 天然一致，也不会打断正在进行的 Tab 动画。
+    if (!sameShape || _tab.length != newIds.length) {
+      _tab.removeListener(_onTabChanged);
+      _tab.dispose();
+      _tab = TabController(
+        length: newIds.length,
+        vsync: this,
+        initialIndex: newIndex,
+      );
+      _tab.addListener(_onTabChanged);
+    }
 
     setState(() {
-      _tabIndex = 0;
+      _tabIndex = newIndex;
       _visited
         ..clear()
-        ..add(0);
-      _keys.clear();
-      _feedKeys.clear();
-      _tab = TabController(length: _cats.length, vsync: this);
+        ..addAll(nextVisited);
+      _keys
+        ..clear()
+        ..addAll(nextKeys);
+      _feedKeys
+        ..clear()
+        ..addAll(nextFeedKeys);
+      _rememberSource(now);
     });
-    _tab.addListener(_onTabChanged);
   }
 
   void _onTabChanged() {

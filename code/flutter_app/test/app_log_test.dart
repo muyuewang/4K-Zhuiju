@@ -11,6 +11,8 @@
 /// 三个坑分别对应下面三组断言。任何一条被改回去，这里都会红。
 library;
 
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhuiju/core/api.dart' show friendlyError;
@@ -42,8 +44,7 @@ void main() {
         AppLog.instance.capture('D', 'RING', 'line-$i');
       }
       final entries = AppLog.instance.entries;
-      expect(entries.length, AppLog.capacity,
-          reason: '环形缓冲必须封顶，否则长时间运行会吃光内存');
+      expect(entries.length, AppLog.capacity, reason: '环形缓冲必须封顶，否则长时间运行会吃光内存');
       // 最早留下的应该是第 5 条（前 5 条被挤掉）
       expect(entries.first.text, 'line-5');
       expect(entries.last.text, 'line-${AppLog.capacity + 4}');
@@ -55,7 +56,8 @@ void main() {
       final line = AppLog.instance.entries.last.line;
       // 形如 14:03:22.123 D [FMT] x
       expect(RegExp(r'^\d{2}:\d{2}:\d{2}\.\d{3} D \[FMT\] x$').hasMatch(line),
-          isTrue, reason: '实际：$line');
+          isTrue,
+          reason: '实际：$line');
     });
 
     test('sanitize 压缩超长 base64，但不破坏正常中文长句', () {
@@ -83,6 +85,57 @@ void main() {
       expect(out, contains('共 2000 字符'));
     });
 
+    test('URL query 凭据在内存、落盘和导出里都被脱敏', () async {
+      final dir = await Directory.systemTemp.createTemp('app-log-redact-');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/app.log');
+      // 模拟旧版本留下的历史：新版脱敏不会回头改文件，但导出时必须挡住。
+      await file.writeAsString(
+        '2026-12-04 10:00:00.000 D [PLAY] url=https://cdn.example.com/old.m3u8?token=OLDSECRET&ep=1\n',
+      );
+      final log = AppLog.forTesting(file, maxBytes: 8192);
+
+      const url = 'https://cdn.example.com/v.m3u8?token=TOKEN_SECRET'
+          '&Sign=SIG_SECRET&expires=999&keep=1&Auth=AUTH_SECRET';
+      log.capture('D', 'PLAY', 'url=$url');
+
+      final entry = log.entries.single.text;
+      expect(entry, contains('cdn.example.com/v.m3u8'));
+      expect(entry, contains('keep=1'));
+      for (final secret in ['TOKEN_SECRET', 'SIG_SECRET', 'AUTH_SECRET']) {
+        expect(entry, isNot(contains(secret)), reason: '签名不能留在内存日志：$entry');
+      }
+
+      await log.flush();
+      final disk = await file.readAsString();
+      expect(disk, isNot(contains('TOKEN_SECRET')));
+      expect(disk, contains('OLDSECRET'),
+          reason: '已落盘的旧历史不回填改写；保护点在导出这一层');
+
+      final exported = await log.export();
+      for (final secret in ['TOKEN_SECRET', 'SIG_SECRET', 'AUTH_SECRET', 'OLDSECRET']) {
+        expect(exported, isNot(contains(secret)), reason: '导出文本里不能有播放凭据');
+      }
+      expect(exported, contains('keep=1'));
+    });
+
+    test('重复参数、大小写与百分号编码的敏感键都能识别', () {
+      const line = 'urls=https://a.test/x?TOKEN=ONE&to%6ben=TWO&keep=1'
+          '&sign=THREE&keep=2 https://b.test/y?expires=999。';
+      final out = AppLog.redactUrlQueries(line);
+
+      expect(out, contains('TOKEN=***'));
+      expect(out, contains('to%6ben=***'),
+          reason: '百分号编码过的 key 也要按 token 处理');
+      expect(out, contains('sign=***'));
+      expect(out, contains('expires=***'));
+      expect(out, contains('keep=1'));
+      expect(out, contains('keep=2'), reason: '重复的非敏感参数要原样保留');
+      expect(out, contains('。'), reason: '行尾标点要原样补回');
+      expect(AppLog.redactUrlQueries('https://a.test/x?keep=1'),
+          'https://a.test/x?keep=1');
+    });
+
     test('错误级日志会进入 isError，普通级不会', () {
       AppLog.instance.clearMemory();
       AppLog.instance.capture('D', 'X', '普通');
@@ -90,6 +143,42 @@ void main() {
       final entries = AppLog.instance.entries;
       expect(entries[0].isError, isFalse);
       expect(entries[1].isError, isTrue);
+    });
+
+    test('持续写入期间自动轮转，当前文件始终不超过上限', () async {
+      final dir = await Directory.systemTemp.createTemp('app-log-rotation-');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/app.log');
+      await file.writeAsString('旧日志内容\n');
+      final log = AppLog.forTesting(file, maxBytes: 64);
+
+      log.capture('D', 'ROTATE', '新日志第一条');
+      await log.flush();
+      expect(await File('${dir.path}/app.1.log').readAsString(), '旧日志内容\n');
+      expect(await file.length(), lessThanOrEqualTo(64));
+      expect(await file.readAsString(), contains('新日志第一条'));
+
+      log.capture('D', 'ROTATE', '新日志第二条');
+      await log.flush();
+      expect(await file.length(), lessThanOrEqualTo(64));
+      expect(await file.readAsString(), contains('新日志第二条'));
+      expect(await file.readAsString(), isNot(contains('新日志第一条')),
+          reason: '超过上限时按单一历史文件策略轮转当前文件');
+    });
+
+    test('大批待写内容也不会让日志文件超过上限', () async {
+      final dir = await Directory.systemTemp.createTemp('app-log-large-batch-');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/app.log');
+      final log = AppLog.forTesting(file, maxBytes: 512);
+
+      for (var i = 0; i < 40; i++) {
+        log.capture('D', 'BATCH', 'line-$i ${'x' * 50}');
+      }
+      await log.flush();
+
+      expect(await file.length(), lessThanOrEqualTo(512));
+      expect(await file.readAsString(), contains('line-39'));
     });
 
     test('export 包含版本号与平台，便于用户报问题时对号', () async {
@@ -157,8 +246,7 @@ void main() {
       final why = (withErr['error'] as String?) ?? '';
 
       expect(items, isEmpty);
-      expect(why, isNotEmpty,
-          reason: '脚本必须把原因带出来，否则宿主无从判断这是失败还是空分类');
+      expect(why, isNotEmpty, reason: '脚本必须把原因带出来，否则宿主无从判断这是失败还是空分类');
     });
 
     test('空 items + 无 error ⇒ 视为正常的空分类（不报错）', () {

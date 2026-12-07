@@ -28,6 +28,7 @@ import 'package:zhuiju/core/source/registry.dart';
 import 'package:zhuiju/core/tv.dart';
 import 'package:zhuiju/pages/home_page.dart';
 import 'package:zhuiju/theme.dart';
+import 'package:zhuiju/widgets/common.dart';
 
 /// 立即返回空列表，不产生任何异步延迟（见 tv_home_layout_test 的说明）
 Future<List<Drama>> _emptyLoader(int tabIndex, int page) async => const [];
@@ -123,15 +124,100 @@ void main() {
             reason: '配置到达后应自动出现分类「$c」，不需要用户操作');
       }
     });
+
+    testWidgets('同 id 后台刷新保留当前分类和列表状态', (tester) async {
+      // App 启动后会拉远端配置并 replacePlugins。即使内容一字未变，
+      // loader 也会构造同 id 的新实例；首页不能因此把用户踢回「推荐」。
+      SourceRegistry.replacePlugins(<DataSource>[_StubSource()]);
+      await SourceRegistry.instance
+          .select(SourceRegistry.instance.now);
+
+      final loads = <String>[];
+      Future<List<Drama>> loader(int tab, int page) async {
+        loads.add('$tab:$page');
+        final id = SourceRegistry.instance.now.categories[tab].id;
+        if (page != 1) return const [];
+        return <Drama>[
+          Drama(id: 'd-$id', name: '剧 $id',
+              sourceId: SourceRegistry.instance.now.id),
+        ];
+      }
+
+      await tester.pumpWidget(wrap(HomePage(debugLoader: loader)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('电影').last);
+      await tester.pumpAndSettle();
+
+      PagedGridState stateOfMovieTab() => tester.state<PagedGridState>(
+            find.byWidgetPredicate(
+                (w) => w is PagedGrid && w.heroScope == 'home-1'),
+          );
+      final before = stateOfMovieTab();
+      final loadCount = loads.length;
+      expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 1);
+
+      final refreshed = _StubSource(label: '刷新后的源');
+      SourceRegistry.replacePlugins(<DataSource>[refreshed]);
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(SourceRegistry.instance.now, same(refreshed),
+          reason: '注册表必须换成新实例，否则域名变更不生效');
+      expect(find.text('刷新后的源'), findsOneWidget,
+          reason: '源名等元数据仍要更新');
+      expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 1,
+          reason: '后台刷新不该把用户从当前分类带回第一页');
+      expect(stateOfMovieTab(), same(before),
+          reason: '列表 State、已翻页数与滚动位置必须保留');
+      expect(loads.length, loadCount,
+          reason: '保留 State 就不该重新请求第 1 页');
+    });
+
+    testWidgets('真正换源仍会重置分类和列表', (tester) async {
+      SourceRegistry.replacePlugins(<DataSource>[_StubSource()]);
+      await SourceRegistry.instance
+          .select(SourceRegistry.instance.now);
+
+      Future<List<Drama>> loader(int tab, int page) async => const [];
+      await tester.pumpWidget(wrap(HomePage(debugLoader: loader)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('电影').last);
+      await tester.pumpAndSettle();
+      final before = tester.state<PagedGridState>(
+        find.byWidgetPredicate(
+            (w) => w is PagedGrid && w.heroScope == 'home-1'),
+      );
+
+      SourceRegistry.replacePlugins(<DataSource>[
+        _StubSource(sourceId: 'other', label: '另一个源'),
+      ]);
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 0);
+      // 回到第 0 页后 home-1 可能被 PageView 懒加载摘掉，不能直接按
+      // 旧 scope 找；只要新的第 0 页不是旧 State，就说明旧列表已丢弃。
+      final after = tester.state<PagedGridState>(
+        find.byWidgetPredicate(
+            (w) => w is PagedGrid && w.heroScope == 'home-0'),
+      );
+      expect(after, isNot(same(before)),
+          reason: '真换源时必须丢弃旧源列表，不能串源');
+    });
   });
 }
 
 /// 带两个分类的最小源，用于验证「配置到达后界面自动跟上」。
 class _StubSource implements DataSource {
+  _StubSource({this.sourceId = 'stub', this.label = '假源'});
+
+  final String sourceId;
+  final String label;
+
   @override
-  String get id => 'stub';
+  String get id => sourceId;
   @override
-  String get displayName => '假源';
+  String get displayName => label;
   @override
   String get description => '测试用';
   @override
