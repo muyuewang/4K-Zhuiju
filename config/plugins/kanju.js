@@ -307,7 +307,7 @@ function parseResolve(body, ctx) {
         if (ticket !== '') return { ticket: ticket, label: name };
         continue;
       }
-      if (tu.indexOf('http') === 0) return { url: tu };
+      if (tu.indexOf('http') === 0 && !isImageUrl(tu)) return { url: tu };
     }
     // 该集恰好没有这条线（线路按集浮动）：走到下面的兜底
   }
@@ -321,7 +321,8 @@ function parseResolve(body, ctx) {
   for (var i = 0; i < opts.length; i++) {
     var o = opts[i];
     var url = s(o && o.url).trim();
-    if (o && url.indexOf('http') === 0 && o.resolve_required !== true) {
+    if (o && url.indexOf('http') === 0 && !isImageUrl(url) &&
+        o.resolve_required !== true) {
       if (o.selected === true) { picked = url; break; }
       if (picked === null) picked = url;
     }
@@ -361,6 +362,33 @@ function parseResolve(body, ctx) {
 }
 
 /**
+ * 换回来的地址是不是一张图片。
+ *
+ * 2026-12-09 实测「现在就出发 第4季」：`1080P-官方V` / `1080P-官方Z`
+ * 换票应答里 `url_kind` 写着 `"mp4"`，`url` 却是
+ * `https://p6-volc-community-sign.byteimg.com/.../xxx.jpg~tplv-xxxx-image.image?…`
+ * —— 站方自己把封面图当视频下发。原样交给播放器，界面上只会得到一句
+ * 「网络异常，请重试」，用户根本无法判断是该换线路还是自己网络坏了。
+ *
+ * 同一部剧的 `1080P-官方S`（bytetos）给的是真 mp4，网页端默认就是它，
+ * 所以「网页能播、App 不能」。
+ */
+function isImageUrl(u) {
+  var p = u.toLowerCase();
+  var q = p.indexOf('?');
+  if (q >= 0) p = p.substring(0, q);
+  if (p.lastIndexOf('.jpg') === p.length - 4 ||
+      p.lastIndexOf('.jpeg') === p.length - 5 ||
+      p.lastIndexOf('.png') === p.length - 4 ||
+      p.lastIndexOf('.webp') === p.length - 5 ||
+      p.lastIndexOf('.gif') === p.length - 4) {
+    return true;
+  }
+  // 字节 CDN 的图片处理后缀
+  return u.toLowerCase().indexOf('-image.image') >= 0;
+}
+
+/**
  * 官方线换票应答的解析。宿主发的是
  *   POST /v1/playback/resolve-line?view=compact   body {"ticket": "..."}
  * 应答形如：
@@ -376,7 +404,12 @@ function parseLineResolve(body, ctx) {
   var ln = d.line;
   if (ln && typeof ln === 'object') {
     var u = s(ln.url).trim();
-    if (u.indexOf('http') === 0) return { url: u };
+    if (u.indexOf('http') === 0) {
+      if (isImageUrl(u)) {
+        return { url: '', error: '这条线路目前只给封面图（站方数据问题），请换一条线路' };
+      }
+      return { url: u };
+    }
     // 换完票还是 resolve:// 说明站点又给了一张票据（连环换票）。
     // 宿主不支持多层，直接报清楚，不要让它进播放器。
     if (u.indexOf('resolve://') === 0) {

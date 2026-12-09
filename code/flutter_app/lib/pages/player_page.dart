@@ -60,6 +60,12 @@ class _UnplayableException implements Exception {
   final String message;
   _UnplayableException(String sourceName)
       : message = '「$sourceName」返回的是播放器专用令牌，不是可播放地址，请换一个源';
+
+  /// 地址是图片（看剧的官方 V/Z 线实际返回封面图，见
+  /// [ZhuijuApi.looksLikeImage]）。
+  _UnplayableException.image(String sourceName)
+      : message = '「$sourceName」这条线只给封面图（站方数据问题），换一条试试';
+
   @override
   String toString() => message;
 }
@@ -1010,16 +1016,30 @@ class _PlayerPageState extends State<PlayerPage> {
         // 抛出 UnrecognizedInputFormat，用户看到的是
         // 「当前源无法播放（源站限制或分片失效）」，完全没说清原因。
         if (url.isEmpty) throw Exception('解析结果为空');
+        final lineName = v.sourceCn.isNotEmpty
+            ? v.sourceCn
+            : (v.source.isNotEmpty ? v.source : '当前线路');
         if (!ZhuijuApi.isDirectUrl(url)) {
-          throw _UnplayableException(v.sourceCn.isNotEmpty
-              ? v.sourceCn
-              : (v.source.isNotEmpty ? v.source : '当前线路'));
+          throw _UnplayableException(lineName);
+        }
+        // 拿到 http 地址不等于那就是视频：看剧的官方 V/Z 线会返回封面图
+        // （见 [looksLikeImageUrl]）。必须在进播放器之前拦下，
+        // 否则用户看到的是一句无从下手的「网络异常」，而不是「这条线不行」。
+        if (looksLikeImageUrl(url)) {
+          throw _UnplayableException.image(lineName);
         }
         _realUrl = url;
       }
     } catch (e) {
       // 这条流程已被作废：它的失败不该覆盖新流程的界面状态
       if (gen != _playGen || !mounted) return;
+      // 取址失败也要自动换线。
+      //
+      // 之前只有「起播失败」和「播到一半挂掉」会换，取址这一层失败
+      // 直接把错误贴到脸上 —— 而详情页默认选中的，恰恰常是排在最前、
+      // 站方数据最差的那条线。用户看到的就是「点进去就是网络异常」，
+      // 而换一条明明能播。
+      if (_autoSwitchLine()) return;
       setState(() {
         _resolving = false;
         _err = e is _UnplayableException ? e.message : friendlyError(e);

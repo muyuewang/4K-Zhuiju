@@ -75,6 +75,32 @@ String idToStr(Object? v) {
   return v.toString();
 }
 
+/// 地址其实是图片，不是视频流。
+///
+/// 2026-12-09 实测（看剧《现在就出发 第4季》）：`1080P-官方V` / `1080P-官方Z`
+/// 换票应答里 `url_kind` 写着 `"mp4"`，`url` 却是
+/// `https://p6-volc-community-sign.byteimg.com/.../xxx.jpg~tplv-xxxx-image.image?…`
+/// —— **站方自己把封面图当视频下发**。同一部剧的 `1080P-官方S` 给的是真 mp4，
+/// 网页端默认选它，所以「网页能播、App 不能」。
+///
+/// 不拦这一层，图片会被当成网络视频交给 Media Foundation / ExoPlayer，
+/// 界面最终只剩一句「网络异常，请重试」，用户无从判断是线路问题还是网络坏了。
+///
+/// 判据只看路径扩展名与字节系图片处理后缀，不做 HEAD 预检：取址在热路径上，
+/// 多一次往返不值得，漏网的由播放器报错兜底。
+bool looksLikeImageUrl(String url) {
+  final p = url.trim().toLowerCase();
+  if (p.isEmpty) return false;
+  final q = p.indexOf('?');
+  final path = q < 0 ? p : p.substring(0, q);
+  const exts = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'];
+  for (final e in exts) {
+    if (path.endsWith(e)) return true;
+  }
+  // 字节 CDN 的图片处理串：`xxx.jpg~tplv-xxxx-image.image`
+  return p.contains('-image.image');
+}
+
 class CoverImage {
   final String path;
   final String thumbnail;

@@ -534,6 +534,7 @@ class RemoteJsSource implements DataSource, SourceGrouped, SearchUnsupported {
     if (url.startsWith('resolve://')) {
       throw PluginFetchException('${manifest.name} 这条线路需要二次解析，但清单没配 resolveLine');
     }
+    _rejectImageUrl(url);
     return url;
   }
 
@@ -611,7 +612,19 @@ class RemoteJsSource implements DataSource, SourceGrouped, SearchUnsupported {
       throw PluginFetchException(
           why.isNotEmpty ? why : '${manifest.name} 的官方线路换票失败，请换一条线路');
     }
+    _rejectImageUrl(url);
     return url;
+  }
+
+  /// 换票换来一张图片时直接判死，别交给播放器。
+  ///
+  /// 放在宿主而不是只放脚本里，是因为**插件配置是联网拉的**：
+  /// 用户手机上跑的可能还是旧版 `kanju.js`，只有宿主的这层才有机会生效。
+  /// 2026-12-09 实测看剧 `1080P-官方V` / `官方Z` 换票返回 `.jpg~tplv-…-image.image`，
+  /// 而 `url_kind` 仍写着 `mp4` —— 靠字段判断是判不出来的，只能看地址形态。
+  void _rejectImageUrl(String url) {
+    if (!looksLikeImageUrl(url)) return;
+    throw PluginFetchException('这条线路返回的是封面图（站方数据问题），请换一条线路');
   }
 
   /// 把「单条占位线路」按 resolve 接口返回的线路模板展开成多条。

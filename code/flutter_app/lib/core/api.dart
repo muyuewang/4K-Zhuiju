@@ -341,6 +341,7 @@ class ZhuijuApi {
   /// 直接可用的直链判定：path 本身是 http(s) 的 m3u8/mp4
   static bool isDirectUrl(String path) =>
       path.startsWith('http://') || path.startsWith('https://');
+
 }
 
 /// 把 Dio 的异常转成人话
@@ -387,6 +388,13 @@ String friendlyError(Object e) {
       case DioExceptionType.transformTimeout:
         return '数据处理超时，请重试';
       case DioExceptionType.unknown:
+        // 这一档最常见的两种：服务端直接掐连接（RemoteDisconnected /
+        // `connection closed by peer`）和底层 TLS 错误，Dio 都归进 unknown，
+        // 界面上只剩一句什么都没说的「网络异常」。
+        // 2026-12-09 排查一格剧播不了时就卡在这里 —— 日志里没有任何线索。
+        // 原始原因打出来，用户反馈时「诊断日志」里就能直接看到。
+        debugPrint('[API] Dio unknown: type=${e.type} '
+            'error=${e.error} msg=${e.message}');
         return '网络异常，请重试';
     }
   }

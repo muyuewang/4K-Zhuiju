@@ -39,7 +39,7 @@ class _TwoPhaseSite {
 
   String get baseUrl => 'http://127.0.0.1:${_server.port}';
 
-  static Future<_TwoPhaseSite> start() async {
+  static Future<_TwoPhaseSite> start({bool imageLine = false}) async {
     final s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final site = _TwoPhaseSite._(s);
 
@@ -83,7 +83,12 @@ class _TwoPhaseSite {
           // 站点真实结构：地址埋在 line.url 里
           'line': {
             'label': '官方线B',
-            'url': 'https://v26-custom0009.onewsvod.com/real.mp4?a=1',
+            // 站方把封面图当 mp4 下发时的真实形态（见 looksLikeImageUrl）
+            'url': imageLine
+                ? 'https://p6-volc-community-sign.byteimg.com/tos-cn-i-tlddhu82om/'
+                    '15b50a232f8943f9b049ec50d367c01c.jpg~tplv-tlddhu82om-image.image?rk3s=x'
+                : 'https://v26-custom0009.onewsvod.com/real.mp4?a=1',
+            'url_kind': 'mp4',
             'resolved': true,
             'resolve_required': false,
           },
@@ -230,6 +235,26 @@ function parseLineResolve(body, ctx) {
     expect(site.calls.where((c) => c.contains('/resolve-line')), isEmpty,
         reason: '普通线不需要换票，不该发第二次请求');
     expect(site.tickets, isEmpty);
+  });
+
+  test('换票换来封面图：宿主报错，不把图片交给播放器', () async {
+    // 2026-12-09 实测看剧 1080P-官方V / 官方Z：url_kind 写着 mp4，
+    // url 却是 .jpg~tplv-…-image.image。交给播放器只会得到「网络异常」。
+    // 这里特意用「脚本原样透传 ln.url」的旧脚本形态，验证**宿主那层**兜住了
+    // —— 插件配置是联网拉的，用户手机上可能还是旧脚本。
+    final site = await _TwoPhaseSite.start(imageLine: true);
+    addTearDown(site.stop);
+    final src = RemoteJsSource(
+      LoadedPlugin(manifest: manifestOf(site.baseUrl), script: script),
+    );
+
+    final d = await src.detail('show1');
+    final official = d.videos.firstWhere((v) => v.sourceCn == '官方线B');
+    await expectLater(
+      () => src.resolveUrl(official),
+      throwsA(isA<PluginFetchException>()),
+      reason: '图片地址必须在这一层变成可读的报错，而不是流进播放器',
+    );
   });
 
   test('清单没配 resolveLine 时，票据要报错而不是塞给播放器', () async {
