@@ -133,6 +133,43 @@ GitHub 仓库 `muyuewang/4K-Zhuiju`。
 - 测试**不要写死域名**（`fuying4k_manifest_resolve_test` 已改成断言
   `manifest.baseUrl`），否则每次换域名测试就红，还得改两处。
 
+## 全源体检（probe_playback_matrix / probe_zhuiju_matrix）
+
+- 入口：`code/tools/probe_playback_matrix.py`（通用源）、`probe_zhuiju_matrix.js`
+  （橘汁，vm 跑 zhuiju.js 复用其 sign/parse）、`summarize_probe.py`、
+  `render_probe_html.py`。产物在 `dist/probe/`。
+- **口径三条**（不照做结论会错）：①「可见线路」按 `dropIndirectLines` 还原，
+  网页线在 App 里看不到，不能算失败；②「可播」要求清单 200 且首个分片可取，
+  只测清单会漏「转圈不出画面」；③ **206 是正常 Range 响应**，
+  返回 `image/jpeg` 要判失败（防盗链常回图片）。
+- 2026-12-09 快照：31 源里 10 个两剧都能播，可见线路 129 条可播 80 条，
+  其中 62 条来自看剧 + 橘汁，22 个采集站合计只有 18 条。
+- 看剧签名：`HMAC-SHA256(METHOD\npath?query\nts\nnonce, KJ_KEY)`，
+  **path?query 必须用编码后实际发出的那串**（先手工 urlencode 再签，
+  交完整 URL 给 requests 且 params=None）；换票结果在 `line.url` 不是顶层 `url`。
+- 探针文件名时间戳要到秒，只到分钟会让两次跑互相覆盖。
+- 探针只测 `enabled: true` 的源 —— 停用的源不会再浪费每轮几分钟。
+
+### 停用源的规矩（2026-12-09 首轮清退）
+
+- 判定「不可用」必须先分**是源死了还是探针不行**。2026-12-09 就误杀过三个：
+  `xigua`（XML 的 `<dd flag>` 我的探针没解析出来，其实可播）、
+  `juzong`（403 是 Cookie 挑战，宿主 `cookieJar` 重试一次就 200）、
+  `yuny`（单次 500 是抖动，同参数重试即 200）。**误杀比漏杀贵得多**，别信单次结果。
+- 关源要写 `enabled: false` + `disabledAt` + `disabledReason`（写清实测出来的
+  具体现象：DNS 污染 / 403 Just a moment / m3u8 502 / 播放 CDN 不解析……），
+  `test/plugin_index_validation_test.dart` 会守这两个字段。
+- 2026-12-09 停用 9 个：`bofeng` `liangzi` `dytt`（DNS 污染到 Facebook/Google IP）、
+  `mdzy`（连接被拒）、`maoyan`（全部集数的播放地址都在 `play.maoyanplay.top`，
+  该域名已不解析）、`jszyapi`（Cloudflare 人机挑战）、`qdys2`（采集接口全 404）、
+  `uku`（ukm3u8 回 502）、`pianku`（搜索要滑块验证，线路全是平台网页）。
+  剩 22 个启用。
+- `zuida` 不是坏源而是**搜索是假的**：`wd`/`search` 参数全被忽略，恒回最新 20 条，
+  已标 `searchUnsupported: true`，只用于分类浏览。这类「假搜索」源必须标记，
+  否则会以「搜什么都算命中」污染聚合结果。
+- 判断域名死没死别看根路径：`qdys2` 主页 200 但 `/api.php/provide/vod` 全 404，
+  `kuyingju.cc` 当年也是这个形态（根 302、接口 404）。**要打接口，不要打首页。**
+
 ## 环境速查
 
 | 项 | 值 |

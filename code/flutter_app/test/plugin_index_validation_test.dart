@@ -83,4 +83,35 @@ void main() {
       }
     }
   });
+
+  /// 停用也是配置的一部分：必须留下「为什么关」。
+  ///
+  /// 2026-12-09 对 31 个源做了全量实测（两部剧 × 全部线路），9 个源确认不可用，
+  /// 已置 `enabled: false`；剩下 22 个继续启用。这里守两条：
+  ///   1. 关掉的必须写 disabledReason / disabledAt，否则半年后没人敢删没人敢开；
+  ///   2. 启用数量只守下限，站点恢复后重新开启不该被测试拦住。
+  test('停用源必须写明原因，启用数量不低于健康基线', () {
+    final index = File('../../config/plugins/index.json');
+    final raw = jsonDecode(index.readAsStringSync()) as Map;
+    final list = (raw['plugins'] as List).cast<Map>();
+
+    final disabled = list.where((e) => e['enabled'] == false).toList();
+    final enabled = list.where((e) => e['enabled'] != false).toList();
+
+    for (final e in disabled) {
+      expect((e['disabledReason'] as String?)?.trim().isNotEmpty, isTrue,
+          reason: '${e['id']} 已停用却没有 disabledReason');
+      expect(e['disabledAt'], isA<String>(),
+          reason: '${e['id']} 已停用却没有 disabledAt');
+    }
+
+    expect(enabled.length, greaterThanOrEqualTo(20),
+        reason: '启用源只剩 ${enabled.length} 个，像是配置被误删');
+
+    // 最大资源的搜索接口忽略关键词（实测恒返回最新 20 条），
+    // 必须保持「不可搜索」，否则它会以「搜什么都算命中」污染聚合结果。
+    final zuida = list.firstWhere((e) => e['id'] == 'zuida');
+    expect(zuida['searchUnsupported'], isTrue,
+        reason: '最大资源的搜索是假的，不标记会把无关结果混进搜索结果');
+  });
 }
