@@ -10,6 +10,7 @@ library;
 import '../api.dart';
 import '../models.dart';
 import 'data_source.dart';
+import 'new_year_first.dart';
 
 /// 橘汁频道（对齐官方首页 tab 顺序：推荐 → 电视剧 → …）
 ///
@@ -68,7 +69,10 @@ class ZhuijuSource implements DataSource {
       return list.map(_tag).toList();
     }
     final list = await ZhuijuApi.instance.category(categoryId, page: page);
-    return list.map(_tag).toList();
+    // 橘汁的分类接口只认 typeId1/page/pagesize（没有年份参数），
+    // 服务端按更新时间排，第一屏仍会混进几年前的老片。这里只在客户端
+    // 把当年的顶上去，不丢条目 —— 见 new_year_first.dart 的取舍说明。
+    return preferNewYearFirst(list.map(_tag).toList());
   }
 
   @override

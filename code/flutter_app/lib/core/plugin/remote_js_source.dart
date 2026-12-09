@@ -42,6 +42,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models.dart';
 import '../source/data_source.dart';
+import '../source/new_year_first.dart';
 import 'plugin_fetch.dart';
 import 'plugin_loader.dart';
 import 'plugin_manifest.dart';
@@ -230,34 +231,76 @@ class RemoteJsSource implements DataSource, SourceGrouped, SearchUnsupported {
     }
 
     if (ids.length <= 1) {
-      return _loadList(req, <String, String>{
-        'page': '$page',
-        'category': ids.isEmpty ? '' : ids.first,
-        'id': ids.isEmpty ? '' : ids.first,
-      });
+      final out = await _loadCategoryOnce(req, page, ids.isEmpty ? '' : ids.first);
+      return preferNewYearFirst(out);
     }
 
     // 单个子分类失败不能拖垮整个栏目：某条分类临时挂了，
     // 其余分类照常出内容，总比整页报错强。
-    final groups = await Future.wait(ids.map((id) async {
-      try {
-        return await _loadList(req, <String, String>{
-          'page': '$page',
-          'category': id,
-          'id': id,
-        });
-      } catch (e) {
-        debugPrint('[PLUGIN] ${manifest.id} 分类 $id 拉取失败：$e');
-        return const <Drama>[];
-      }
-    }));
+    //
+    // 年份筛选要**整组一致**打开或关闭：交错合并后无法分辨哪条来自
+    // 哪个子分类，半开半关会让「当年」和「全部」混在同一屏里，
+    // 用户看到的就是「筛了没筛一样」。
+    final year = manifest.listYearFilter ? '${DateTime.now().year}' : '';
+    Future<List<List<Drama>>> run(String? y) => Future.wait(ids.map((id) async {
+          try {
+            return await _loadList(req, <String, String>{
+              'page': '$page',
+              'category': id,
+              'id': id,
+              if (y != null) 'year': y,
+            });
+          } catch (e) {
+            debugPrint('[PLUGIN] ${manifest.id} 分类 $id 拉取失败：$e');
+            return const <Drama>[];
+          }
+        }));
+
+    var groups = await run(year.isEmpty ? null : year);
+
+    // 当年全空 → 退回不限年份再拉一次（元旦刚过、片库还没上新）。
+    // 只在第一页兜底：后面的页空了是真翻到底了，退回去会让用户
+    // 在两套排序之间反复翻页，永远翻不到头。
+    if (year.isNotEmpty &&
+        page == 1 &&
+        groups.every((g) => g.isEmpty)) {
+      debugPrint('[PLUGIN] ${manifest.id} 当年（$year）全部子分类无内容，退回不限年份');
+      groups = await run(null);
+    }
 
     // 全部子分类都失败才报错，让界面给出可重试的提示；
     // 只判 page==1 是因为翻到后面本来就可能是空页
     if (groups.every((g) => g.isEmpty) && page == 1) {
       throw PluginFetchException('${manifest.name} 暂时取不到内容，请稍后重试');
     }
-    return _interleave(groups);
+    return preferNewYearFirst(_interleave(groups));
+  }
+
+  /// 单分类拉一页，按清单开关附加年份筛选。
+  ///
+  /// 为什么年份要按源声明（`listYearFilter`）而不是无条件加：采集站的
+  /// `ac=detail` 对 `year` **静默忽略**（2026-12-09 实测 4K路线、金鹰、
+  /// 云影：加与不加返回逐字节相同），所以「加了没坏处」这个直觉是错的 ——
+  /// 它只会让人以为筛过了。见 [PluginManifest.listYearFilter]。
+  Future<List<Drama>> _loadCategoryOnce(
+    PluginRequest req,
+    int page,
+    String categoryId,
+  ) async {
+    final base = <String, String>{
+      'page': '$page',
+      'category': categoryId,
+      'id': categoryId,
+    };
+    if (!manifest.listYearFilter) return _loadList(req, base);
+
+    final year = '${DateTime.now().year}';
+    final out = await _loadList(req, <String, String>{...base, 'year': year});
+    if (out.isEmpty && page == 1) {
+      debugPrint('[PLUGIN] ${manifest.id} 当年（$year）无内容，退回不限年份');
+      return _loadList(req, base);
+    }
+    return out;
   }
 
   /// 交错合并多组条目并去重。

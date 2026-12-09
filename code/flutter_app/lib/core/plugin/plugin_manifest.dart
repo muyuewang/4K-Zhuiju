@@ -204,6 +204,7 @@ class PluginManifest {
     this.dropIndirectLines = false,
     this.searchUnsupported = false,
     this.cookieJar = false,
+    this.listYearFilter = false,
     this.bootstrapRequest,
     this.vars = const <String, String>{},
     this.defaultHeaders = const <String, String>{},
@@ -388,6 +389,29 @@ class PluginManifest {
   /// `Authorization`（那三层拦截照旧生效），会话值由服务端下发、宿主回送，
   /// 插件全程接触不到。见 `plugin_cookie_jar.dart`。
   final bool cookieJar;
+
+  /// 分类接口是否支持按年份筛选。默认关。
+  ///
+  /// 开启后，宿主在拉分类列表时会往模板里注入 `{year}`（当年）；
+  /// 清单的 `list.query` 里写上 `"year": "{year}"` 即可生效。
+  /// 当年一条都没有（元旦刚过、片库还没上新）会自动退回不带年份再拉一次，
+  /// 不会给用户一个空页。
+  ///
+  /// ## 为什么必须按源声明，不能统一加
+  ///
+  /// 2026-12-09 逐源实测（`code/tools/probe_year_filter.py`）：
+  ///
+  /// | 源 | 加 `year=2026` 后 |
+  /// | --- | --- |
+  /// | 看剧 kanju | **20 条全是 2026**（真过滤） |
+  /// | 4K路线 fuying4k | 与不加**逐字节相同**（静默忽略） |
+  /// | 金鹰 jinying | 同上 |
+  /// | 云影 yuny | 同上（返回长度都一样） |
+  ///
+  /// MacCMS 系的 `ac=detail` 只认 `t/pg/h/ids/wd`，年份参数被直接丢弃，
+  /// 状态码照样 200 —— 这种"静默忽略"最坑：看起来配了、实际没起作用。
+  /// 所以只给实测确认支持的源开这个开关。
+  final bool listYearFilter;
 
   /// 会话引导请求：在发任何业务请求前先打一次，把它下发的 `Set-Cookie`
   /// 吸收进 cookie jar，后续所有请求自动带上。
@@ -690,6 +714,7 @@ class PluginManifest {
       dropIndirectLines: raw['dropIndirectLines'] is bool ? raw['dropIndirectLines'] as bool : false,
       searchUnsupported: raw['searchUnsupported'] is bool ? raw['searchUnsupported'] as bool : false,
       cookieJar: raw['cookieJar'] is bool ? raw['cookieJar'] as bool : false,
+      listYearFilter: raw['listYearFilter'] is bool ? raw['listYearFilter'] as bool : false,
       bootstrapRequest: PluginRequest.fromJson(raw['bootstrap']),
       vars: PluginRequest._strMap(raw['vars']),
       defaultHeaders: PluginRequest._strMap(raw['defaultHeaders']),
@@ -733,6 +758,7 @@ class PluginManifest {
         if (dropIndirectLines) 'dropIndirectLines': dropIndirectLines,
         if (searchUnsupported) 'searchUnsupported': searchUnsupported,
         if (cookieJar) 'cookieJar': cookieJar,
+        if (listYearFilter) 'listYearFilter': listYearFilter,
         if (bootstrapRequest != null) 'bootstrap': bootstrapRequest!.toJson(),
         'categories': categories
             .map((c) => <String, dynamic>{'id': c.id, 'name': c.name})

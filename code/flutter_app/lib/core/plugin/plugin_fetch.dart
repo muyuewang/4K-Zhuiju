@@ -265,6 +265,18 @@ PreparedRequest prepareRequest({
   // query：保留 path 自带的 query，再叠加清单声明的
   final qp = <String, String>{...u.queryParameters};
   for (final e in req.query.entries) {
+    // 可选筛选参数（`{year}` 这类）：模板值就是单个占位符，而本次请求
+    // 没给值时**整个参数不发送**。
+    //
+    // 不能退化成发空串：看剧的 `/v1/browse/catalog` 是 Zod 校验，
+    // `year=` 会直接 400 validation_error，而不是"没筛选"。
+    // 也不能留着 `{year}` 字面量发出去 —— 同样是 400。
+    //
+    // 只有登记在 [_optionalQueryParams] 里的名字才享受这个语义。
+    // 不登记的做法会把 `{pag}` 这种拼写错误也一并吞掉，而「未知占位符
+    // 原样保留」正是让人一眼看出配置写错的手段（有测试守着）。
+    final only = _optionalPlaceholder(e.value);
+    if (only != null && !params.containsKey(only)) continue;
     qp[e.key] = _fill(e.value, params);
   }
   final query = qp.entries
@@ -345,6 +357,31 @@ String _fill(String tpl, Map<String, String> params) {
     out = out.replaceAll('{${e.key}}', e.value);
   }
   return out;
+}
+
+/// 允许「没有取值就整条不发」的可选 query 参数。
+///
+/// 加新筛选维度（语言 / 地区 / 排序）时把占位符名登记在这里即可，
+/// 清单那边写 `"lang": "{lang}"` 就自动获得省略语义。
+///
+/// 为什么必须显式登记，而不是「值替换不掉就跳过」：后者会顺手吞掉
+/// 清单里写错的占位符（`{pag}`），而 URL 里留着 `{pag}` 正是配置
+/// 写错时唯一的线索。
+const Set<String> _optionalQueryParams = {'year'};
+
+/// 模板值恰好是**一个已登记的可选**占位符（`{year}`）时返回占位符名，
+/// 否则 null。
+///
+/// 只认整串就是单个占位符：`"20{year}"` / `"t={year}"` 这类混拼返回
+/// null，照常走替换 —— 它们本来就无法表达"整条省略"，硬跳过会把固定
+/// 部分也丢掉。
+///
+/// `{vars.x}` 里的点要允许，否则变量占位符会被误判成带固定文本。
+String? _optionalPlaceholder(String tpl) {
+  final m = RegExp(r'^\{([A-Za-z0-9_.]+)\}$').firstMatch(tpl);
+  final name = m?.group(1);
+  if (name == null) return null;
+  return _optionalQueryParams.contains(name) ? name : null;
 }
 
 /// 替换 JSON body 里的占位符，**按 JSON 字符串规则转义**。

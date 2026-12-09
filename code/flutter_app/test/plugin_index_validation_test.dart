@@ -116,4 +116,21 @@ void main() {
     expect(zuida['searchUnsupported'], isTrue,
         reason: '最大资源的搜索是假的，不标记会把无关结果混进搜索结果');
   });
+
+  /// 看剧的分类接口支持 `year=`（实测 20/20 条落在当年），是全项目
+  /// **唯一**能真按年份筛的源。开关和占位符必须成对存在：
+  /// 少一个的表现是「电视剧第一屏照旧混 2022/2023」，
+  /// 而两边都看不出报错，只能靠这条断言拦住。
+  test('看剧必须开启年份筛选，且 list 模板带 {year}', () {
+    final index = File('../../config/plugins/index.json');
+    final raw = jsonDecode(index.readAsStringSync()) as Map;
+    final list = (raw['plugins'] as List).cast<Map>();
+    final kanju = list.firstWhere((e) => e['id'] == 'kanju');
+
+    expect(kanju['listYearFilter'], isTrue,
+        reason: '关掉它，看剧分类页会重新出现 2022/2023 的老片');
+    final query = ((kanju['list'] as Map)['query'] as Map);
+    expect(query['year'], '{year}',
+        reason: '宿主只在模板里出现 {year} 时才会替换，缺了等于没筛');
+  });
 }
