@@ -9,12 +9,25 @@
 /// 直接切断。这类"内容被裁掉且无法到达"的问题不该靠用户报 bug 才发现，
 /// 所以换成 `Wrap`：多少条都摊开，一屏内自动换行，不依赖任何手势。
 ///
-/// 顺序**原样使用** [names] 的顺序：插件侧已经按站点 `line_options[]`
-/// 的原版顺序下发，这里再排一次就是「我们自己排序」，用户能看出来。
+/// 顺序**原样使用** [names] 的顺序：排序是详情页按探活结论算好的，
+/// 这里再排一次就是「组件自己决定顺序」，两边会打架。
+///
+/// ## 探活标记（2026-12-09）
+///
+/// 看剧一部剧 24~33 条线路，其中固定有一批是死的，而它们和好线路
+/// 长得完全一样。详情页会并发实测并把结论放进 [probes]，这里负责画：
+///
+///   - 可播    → 名字后面跟 `132ms`（首字节耗时，越短越流畅）
+///   - 不可播  → 名字压暗 + `不可用`（危险色）
+///   - 还没测  → 什么都不加，保持干净
+///
+/// 判死的胶囊**仍然可点**：探活是「此刻」的快照，源站抖一下就可能翻案，
+/// 把入口锁死等于替用户做决定。
 library;
 
 import 'package:flutter/material.dart';
 
+import '../core/line_probe.dart';
 import '../core/tokens.dart';
 import '../theme.dart';
 import 'tv_focus.dart';
@@ -25,6 +38,7 @@ class SourceChipBar extends StatelessWidget {
     required this.names,
     required this.current,
     required this.onSelect,
+    this.probes = const {},
     this.tv = false,
   });
 
@@ -33,6 +47,9 @@ class SourceChipBar extends StatelessWidget {
 
   /// 当前选中的线路名
   final String? current;
+
+  /// 线路名 → 探活结论。没有条目表示还没测。
+  final Map<String, LineProbeResult> probes;
 
   final ValueChanged<String> onSelect;
 
@@ -51,6 +68,16 @@ class SourceChipBar extends StatelessWidget {
   }
 
   Widget _chip(BuildContext context, String name, bool active) {
+    final probe = probes[name];
+    final dead = probe != null && !probe.ok;
+
+    // 名字颜色：选中 > 正常 > 判死（压暗到接近背景，但还能读出来）
+    final nameColor = active
+        ? Colors.white
+        : dead
+            ? context.palette.textDim.withValues(alpha: 0.55)
+            : context.palette.textDim;
+
     final body = GestureDetector(
       onTap: active ? null : () => onSelect(name),
       child: Container(
@@ -74,15 +101,44 @@ class SourceChipBar extends StatelessWidget {
         // widthFactor: 1 = 宽度收缩到文字宽度（高度由外层 height 定死）。
         child: Center(
           widthFactor: 1,
-          child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: tv ? Ts.subtitle : Ts.bodySm,
-              color: active ? Colors.white : context.palette.textDim,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: tv ? Ts.subtitle : Ts.bodySm,
+                  color: nameColor,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  // 判死加删除线：只压暗颜色在浅色主题下差别太小，
+                  // 用户扫一眼分不出「这条死了」和「这条没选中」
+                  decoration:
+                      dead ? TextDecoration.lineThrough : TextDecoration.none,
+                  decorationColor: context.palette.textDim,
+                ),
+              ),
+              if (probe != null) ...[
+                SizedBox(width: tv ? 8 : 5),
+                Text(
+                  probe.ok ? '${probe.ms}ms' : '不可用',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: tv ? Ts.body : Ts.caption,
+                    // 选中态底色是主色，danger 压在上面看不清，改用半透明白
+                    color: active
+                        ? Colors.white.withValues(alpha: 0.75)
+                        : (probe.ok ? context.palette.textDim : SemColor.danger),
+                    fontWeight: FontWeight.w500,
+                    // 数字要等宽，否则一串线路的 ms 上下不对齐，看着像乱的
+                    fontFeatures: const [
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ),

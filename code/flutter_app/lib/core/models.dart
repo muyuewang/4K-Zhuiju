@@ -321,15 +321,38 @@ class DramaVideo {
 
   /// 选集栏 / 标题栏用的集名。
   ///
-  /// 直播频道这类条目比较特殊：接口把 `title` 下成纯序号（"1"），
-  /// 真正的频道名放在 `titleOld`（"CCTV1综合" / "浙江卫视"）。
-  /// 直接走 `第N集` 会让 26 个频道长得一模一样，用户没法选台。
-  /// 只在这个特征成立时才用 titleOld，普通剧集不受影响。
+  /// 优先级：**真名 > 第N集**。原来写的是 `episode > 0 ? '第N集' : title`，
+  /// 等于**只要集数大于 0 就把接口给的名字扔掉**——而集数几乎恒大于 0，
+  /// 所以真名从来没被用过。代价在两类内容上特别难看（2026-12-09 用户截图）：
+  ///
+  ///   - 综艺：96 集全变成「第1集…第96集」，真正的「20261010(第1期上)」没了
+  ///   - 直播：26 个台全变成「第1集…第26集」，CCTV-1/2/5 全认不出来
+  ///
+  /// 现在的判定：
+  ///   1. `titleOld` 有值，且 `title` 只是序号（"1" / "第3集" / 空）→ 用 titleOld；
+  ///   2. `title` 本身有信息量（"20261010(第1期上)" / "CCTV1综合"）→ 用 title；
+  ///   3. 否则退回「第N集」。
+  ///
+  /// 为什么还要保留「第N集」这一档：多数采集站真的只给序号，且跨源换集
+  /// 的匹配、观看记录、断点续播全靠这个标签（见 source_picker /
+  /// history）。真名五花八门，只认序号时反而最容易对上。
   String get epLabel {
-    if (titleOld.isNotEmpty && RegExp(r'^\d+$').hasMatch(title.trim())) {
-      return titleOld;
-    }
-    return episode > 0 ? '第$episode集' : title;
+    final t = title.trim();
+    final ot = titleOld.trim();
+    if (ot.isNotEmpty && _isOrdinalLabel(t)) return ot;
+    if (t.isNotEmpty && !_isOrdinalLabel(t)) return t;
+    if (episode > 0) return '第$episode集';
+    return t.isNotEmpty ? t : ot;
+  }
+
+  /// 这个标题是不是「没有信息量的序号」。
+  ///
+  /// 空串、"12"、"第3集"、"第12期" 都算；"CCTV1综合"、"20261010(第1期上)"
+  /// 不算（前者含中文名，后者不止「第Nx」这一段）。
+  static bool _isOrdinalLabel(String s) {
+    if (s.isEmpty) return true;
+    if (RegExp(r'^\d+$').hasMatch(s)) return true;
+    return RegExp(r'^第\s*\d+\s*[集期话回]$').hasMatch(s);
   }
 }
 

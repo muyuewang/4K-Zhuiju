@@ -77,7 +77,7 @@
         }
       },
       "disabledAt": "2026-12-09",
-      "disabledReason": "域名 DNS 被污染（解析到 Facebook/Google 的 IP），HTTP/HTTPS 双通道 TCP 超时，2026-12-09 实测"
+      "disabledReason": "域名 DNS 被污染（解析到 Facebook/Google 的 IP），HTTP/HTTPS 双通道 TCP 超时，2026-12-09 实测；2026-12-09 二次复核仍复现"
     },
     {
       "id": "liangzi",
@@ -153,7 +153,7 @@
         }
       },
       "disabledAt": "2026-12-09",
-      "disabledReason": "域名 DNS 被污染，HTTP/HTTPS 双通道 TCP 超时，2026-12-09 实测"
+      "disabledReason": "域名 DNS 被污染，HTTP/HTTPS 双通道 TCP 超时，2026-12-09 实测；2026-12-09 二次复核仍复现"
     },
     {
       "id": "dytt",
@@ -221,7 +221,7 @@
         }
       },
       "disabledAt": "2026-12-09",
-      "disabledReason": "域名 DNS 被污染，HTTP/HTTPS 双通道 TCP 超时，2026-12-09 实测"
+      "disabledReason": "域名 DNS 被污染，HTTP/HTTPS 双通道 TCP 超时，2026-12-09 实测；2026-12-09 二次复核仍复现"
     },
     {
       "id": "guangsu",
@@ -423,7 +423,7 @@
         }
       },
       "disabledAt": "2026-12-09",
-      "disabledReason": "详情正常但全部 204 集的播放地址都指向 play.maoyanplay.top，该域名已不解析，2026-12-09 实测"
+      "disabledReason": "详情正常但全部 204 集的播放地址都指向 play.maoyanplay.top，该域名已不解析，2026-12-09 实测；2026-12-09 二次复核仍复现"
     },
     {
       "id": "yzzyapi",
@@ -570,7 +570,7 @@
         }
       },
       "disabledAt": "2026-12-09",
-      "disabledReason": "整站套 Cloudflare 人机挑战，根路径与接口一律 403 Just a moment，客户端无法通过，2026-12-09 实测"
+      "disabledReason": "整站套 Cloudflare 人机挑战，根路径与接口一律 403 Just a moment，客户端无法通过，2026-12-09 实测；2026-12-09 二次复核仍复现"
     },
     {
       "id": "qdys2",
@@ -648,7 +648,7 @@
         }
       },
       "disabledAt": "2026-12-09",
-      "disabledReason": "站点主页可开，但 /api.php/provide/vod 及全部 at/ 变体一律 404，采集接口已下线，2026-12-09 实测"
+      "disabledReason": "站点主页可开，但 /api.php/provide/vod 及全部 at/ 变体一律 404，采集接口已下线，2026-12-09 实测；2026-12-09 二次复核仍复现"
     },
     {
       "id": "suoni",
@@ -887,8 +887,8 @@
       "baseUrl": "https://www.mdzyapi.com",
       "script": "config/plugins/maccms-json.js",
       "version": 1,
-      "enabled": false,
-      "description": "直连采集，线路直出 m3u8；片库偏新剧",
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8；片库偏新剧；部分可用（2026-12-09 复核：第二个信号 modum3u8 可播，凡人修仙传搜索偶发 ConnectionReset）",
       "dropIndirectLines": true,
       "preferDirectLine": true,
       "group": "采集站（直连）",
@@ -951,9 +951,7 @@
       },
       "lineNameCn": {
         "modum3u8": "魔都线路"
-      },
-      "disabledAt": "2026-12-09",
-      "disabledReason": "主域与 api/caiji 子域全部连接被拒，SSL 握手不成立，2026-12-09 实测"
+      }
     },
     {
       "id": "xigua",
@@ -1176,8 +1174,8 @@
       "baseUrl": "https://api.ukuapi88.com",
       "script": "config/plugins/maccms-json.js",
       "version": 1,
-      "enabled": false,
-      "description": "直连采集，线路直出 m3u8",
+      "enabled": true,
+      "description": "直连采集，线路直出 m3u8；部分可用（2026-12-09 复核：第二个信号 ukm3u8 可播，凡人修仙传 ukm3u8 仍 502）",
       "dropIndirectLines": true,
       "preferDirectLine": true,
       "group": "采集站（直连）",
@@ -1236,9 +1234,7 @@
       },
       "lineNameCn": {
         "ukyun": "U酷云"
-      },
-      "disabledAt": "2026-12-09",
-      "disabledReason": "ukm3u8 线路的 m3u8 返回 502 Bad Gateway，ukyun 是 share 网页，无可播线路，2026-12-09 实测"
+      }
     },
     {
       "id": "zuida",
@@ -1727,7 +1723,7 @@
         "path": "{url}"
       },
       "disabledAt": "2026-12-09",
-      "disabledReason": "搜索要过滑块验证，播放页只给平台网页（腾讯/奇异/优酷/B站），无直出媒体流，2026-12-09 实测"
+      "disabledReason": "搜索要过滑块验证，播放页只给平台网页（腾讯/奇异/优酷/B站），无直出媒体流，2026-12-09 实测；2026-12-09 二次复核仍复现"
     },
     {
       "id": "jisu",

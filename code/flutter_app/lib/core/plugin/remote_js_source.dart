@@ -332,6 +332,9 @@ class RemoteJsSource implements DataSource, SourceGrouped, SearchUnsupported {
           }
           episodes.add(_ParsedEp(
             title: _str(ep['name'], '第${ei + 1}集'),
+            // 真名（橘汁的 protobuf 字段 3）。字段 2 只是序号，综艺/直播
+            // 这两类的字段 2 恒为 "1"/"2"/"3"，真名全在这一栏。
+            titleOld: _str(ep['nameOld'], ''),
             url: url,
             // 单集附加标识。kvm4k 要 `dataid` 去算 HMAC 签名，
             // kanju 要 episode token 去换线路，两者都不在 URL 里。
@@ -389,6 +392,7 @@ class RemoteJsSource implements DataSource, SourceGrouped, SearchUnsupported {
         videos.add(DramaVideo(
           id: '${dramaId}_${li}_$ei',
           title: ep.title,
+          titleOld: ep.titleOld,
           path: ep.url,
           // source 保留原始代号：它是「同一线路」的身份标识，
           // 切线路、续播恢复都靠它做等值比较。
@@ -1106,12 +1110,17 @@ class _ParsedLine {
 class _ParsedEp {
   const _ParsedEp({
     required this.title,
+    this.titleOld = '',
     required this.url,
     this.token = '',
     this.isLive = false,
   });
 
   final String title;
+
+  /// 接口给的**真名**（"CCTV1综合" / "20261010(第1期上)"）。
+  /// 空串表示这个源只有序号，没有真名。
+  final String titleOld;
   final String url;
 
   /// 单集附加标识（kvm4k 的 `dataid`、kanju 的 episode token）。

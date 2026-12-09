@@ -106,6 +106,21 @@ GitHub 仓库 `muyuewang/4K-Zhuiju`。
 - 报错码速判：返回 **38 字节** = 域名对了只缺签名头；`HTTP=000`/超时 = 连不上。
 - 改字段号时别重写探测脚本，`code/tools/diag_zhuiju_fields.js` 与
   `diag_zhuiju_detail.js` 直接 dump 全字段；`probe_zhuiju_lines.js` 统计线路可播率。
+- **剧集（字段 29）里：字段 2 是序号，字段 3 才是真名**。普通剧集两者常常都是
+  「第1集」所以看不出差别，综艺和直播完全不同：`[2]"1" [3]"20261010(第1期上)"`、
+  `[2]"1" [3]"CCTV1综合"`。只读字段 2 的表现是「96 集综艺全变第1集…第96集、
+  26 个台全变第1集…第26集」。dump 用 `code/tools/diag_zhuiju_video_fields.js <id>`。
+
+### 集名（`DramaVideo.epLabel`）
+
+- 优先级：`titleOld`（title 只是序号时）> 非序号 `title` > `第N集`。
+  旧实现 `episode > 0 ? '第N集' : title` **无条件丢弃接口给的名字**，是综艺/
+  直播认不出来的第二个根因。带后缀的「第1期上」不算序号，要保留。
+- 判据函数 `_isOrdinalLabel`：空串 / 纯数字 / `第N集|期|话|回`。
+- 跨源换集、历史记录、断点续播都靠这个标签对齐，改它要跑
+  `test/ep_label_test.dart` + `test/source_picker_test.dart`。
+- 真名普遍 ≥6 字，4 列网格会被截成一样的前缀。长名时详情页网格比例
+  2.1→1.55、播放器选集 1.75→1.35，字号降一档、允许两行。
 
 ### 4K路线（fuying4k，平台页解析源）
 
@@ -138,10 +153,17 @@ GitHub 仓库 `muyuewang/4K-Zhuiju`。
 - 入口：`code/tools/probe_playback_matrix.py`（通用源）、`probe_zhuiju_matrix.js`
   （橘汁，vm 跑 zhuiju.js 复用其 sign/parse）、`summarize_probe.py`、
   `render_probe_html.py`。产物在 `dist/probe/`。
-- **口径三条**（不照做结论会错）：①「可见线路」按 `dropIndirectLines` 还原，
+- **口径四条**（不照做结论会错）：①「可见线路」按 `dropIndirectLines` 还原，
   网页线在 App 里看不到，不能算失败；②「可播」要求清单 200 且首个分片可取，
   只测清单会漏「转圈不出画面」；③ **206 是正常 Range 响应**，
-  返回 `image/jpeg` 要判失败（防盗链常回图片）。
+  返回 `image/jpeg` 要判失败（防盗链常回图片）；④ **Referer 要先裸试再补**。
+- **探针自带 Referer 会误杀字节 CDN 线**（2026-12-09 用户当场纠正）：
+  看剧 `高清-官方B` 走 `bdxiguavod/onewsvod/toutiaovod`，带
+  `Referer: https://kanju.ai/` → 403，不带 → 200 `video/mp4`。
+  死因是 `mk_session()` 把清单 `defaultHeaders` 灌进 Session，
+  `headers={'Accept':'*/*'}` 盖不掉；要写 `'Referer': None`（显式不发）。
+  `probe_media` 已改成「裸试 → 401/403 才补 Referer」，并记 `referer` 字段。
+  推论：pages-knaju-ai 的 `/高清\s*[-—]\s*官方/` 黑名单会误杀好线，别抄。
 - 2026-12-09 快照：31 源里 10 个两剧都能播，可见线路 129 条可播 80 条，
   其中 62 条来自看剧 + 橘汁，22 个采集站合计只有 18 条。
 - 看剧签名：`HMAC-SHA256(METHOD\npath?query\nts\nnonce, KJ_KEY)`，
@@ -169,6 +191,22 @@ GitHub 仓库 `muyuewang/4K-Zhuiju`。
   否则会以「搜什么都算命中」污染聚合结果。
 - 判断域名死没死别看根路径：`qdys2` 主页 200 但 `/api.php/provide/vod` 全 404，
   `kuyingju.cc` 当年也是这个形态（根 302、接口 404）。**要打接口，不要打首页。**
+
+## 线路探活与自动换线（v1.11.21）
+
+- `lib/core/line_probe.dart`：详情页对前 12 条线路并发（4 路）实测，结果贴到
+  胶囊上（`132ms` / `不可用`）、按耗时排序，默认源被实测判死时自动挪到第一条可播。
+  **用户手动点过线路后不再重排**（手指底下的位置跳动会点错）。
+- 判定口径与 Python 探针一致：取址 → Range 首字节 → m3u8 再钻一层
+  （主清单 → 变体 → 第一个分片）。**绝不发 Referer**、206 算成功、`image/*` 判死。
+  `test/line_probe_test.dart` 有一条断言专门盯 `sawReferer == false`。
+- 预算 14s / 12 条：官方线每条要过一次 resolve-line，探全量既慢又费配额。
+- `LineProbeCache`（剧 id + 线路名，TTL 5min）是静态的，播放器换源面板直接读它，
+  所以两处标记一致；详情页↔播放页来回跳不重测。
+- `player_page._autoSwitchLine()`：点播起播失败自动跳下一条，**最多 3 条 / 25 秒**。
+  不设上限的话断网时会无限重试。另有 `_onRuntimeError` 处理「播到一半挂掉」
+  （`video_player` 只置 `value.hasError`，不抛异常，原来画面静止什么都不提示）。
+- 直播的自动换线走另一套（`_lineIdx`，同一个源内多条地址轮转），别合并。
 
 ## 环境速查
 

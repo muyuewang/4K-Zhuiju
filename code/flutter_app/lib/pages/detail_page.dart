@@ -1,6 +1,8 @@
 /// 剧集详情页：多源切换 + 剧集列表
 library;
 
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
@@ -8,6 +10,7 @@ import '../core/api.dart';
 import '../core/favorites.dart';
 import '../core/history.dart';
 import '../core/layout.dart';
+import '../core/line_probe.dart';
 import '../core/models.dart';
 import '../core/playback_prefs.dart';
 import '../core/source/data_source.dart';
@@ -100,6 +103,44 @@ class _DetailPageState extends State<DetailPage> {
   /// 每次进来都要滚到底，主流 App 都提供「倒序」切换。
   bool _epDesc = false;
 
+  // ---------------- 线路探活 ----------------
+  //
+  // 详情页拿到的线路清单是「服务端有什么」，不是「什么能用」：
+  // 看剧一部剧 24~33 条线路里固定有一批是死的（CDN 域名不解析 / 502 /
+  // 换票给占位图），长得和好线路一模一样。这里进页面后并发实测一遍，
+  // 把结论画在胶囊上，并让可播的、快的排到前面。
+  //
+  // 三条硬约束，改这里之前先读：
+  //   1. **不阻塞首屏**。详情接口一回来就渲染，探活是背景任务，
+  //      结果一条条贴上去。串行等完再渲染会让页面多转 5 秒圈。
+  //   2. **不重排已交互的列表**。用户手指已经按在某个胶囊上时，
+  //      整排位置突然变 → 点到隔壁线路。所以一旦用户手动选过源
+  //      （[_userPickedLine]），顺序就钉死不再动。
+  //   3. **有预算**。最多探 [kProbeMax] 条、总耗时 [kProbeBudget]；
+  //      官方线每条都要过一次 resolve-line，探全量既慢又费配额。
+
+  /// 线路名 → 探活结论（没有条目 = 还没测）
+  final Map<String, LineProbeResult> _probes = {};
+
+  /// 已测 / 计划测 的条数，用于「测速中 3/12」
+  int _probeDone = 0;
+  int _probeTotal = 0;
+
+  /// 用户是否手动点过线路胶囊。点过之后不再自动重排、不再自动改默认源。
+  bool _userPickedLine = false;
+
+  /// 探活代次。离开页面 / 重新加载时 +1，让在跑的结果作废。
+  int _probeGen = 0;
+
+  static const int kProbeMax = 12;
+  static const Duration kProbeBudget = Duration(seconds: 14);
+
+  /// 同时探测的线路数。
+  ///
+  /// 4 而不是 12：官方线每条要换一次票，并发太高时服务端按会话限流，
+  /// 反而把「本身是好的」线路探成超时 —— 误杀比漏测贵得多。
+  static const int _kProbeConcurrency = 4;
+
   @override
   void initState() {
     super.initState();
@@ -146,6 +187,9 @@ class _DetailPageState extends State<DetailPage> {
       if (widget.wantsResume) {
         _autoResume(d);
       }
+      // 线路探活放最后、且不 await：它比首屏慢得多，等它就没有详情页了。
+      // 续播（wantsResume）时不探 —— 那种情况用户已经要跳走了。
+      if (!widget.wantsResume) unawaited(_startProbe(d));
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -155,12 +199,156 @@ class _DetailPageState extends State<DetailPage> {
     }
   }
 
+  // ---------------- 线路探活 ----------------
+
+  /// 对面板上的线路并发实测，结果一条条贴上去。
+  ///
+  /// 只探前 [kProbeMax] 条（按面板显示顺序）：后面的线路用户通常根本
+  /// 翻不到，探了也是白花流量和配额。已测过的（5 分钟内同剧同线路）
+  /// 直接复用缓存，来回跳详情页不会重测。
+  Future<void> _startProbe(DramaDetail d) async {
+    final gen = ++_probeGen;
+    final sources = d.sourcesByCn;
+    if (sources.isEmpty) return;
+
+    // 与面板同序，保证「贴标签的顺序」和「用户看到的顺序」一致
+    final names = sortedSourceNames(
+      sources,
+      pref: PlaybackPrefs.instance.linePref.value,
+      policy: _src.lineOrderPolicy,
+    );
+    final targets = names.take(kProbeMax).toList();
+
+    // 先吃掉缓存，命中的立刻显示，剩下的才发请求
+    final pending = <String>[];
+    final hit = <String, LineProbeResult>{};
+    for (final n in targets) {
+      final c = LineProbeCache.get(LineProbeCache.keyOf(d.id, n));
+      if (c != null) {
+        hit[n] = c;
+      } else {
+        pending.add(n);
+      }
+    }
+    if (hit.isNotEmpty && mounted && gen == _probeGen) {
+      setState(() {
+        _probes.addAll(hit);
+        _probeTotal = targets.length;
+        _probeDone = hit.length;
+      });
+    }
+    if (pending.isEmpty) {
+      // 全是缓存命中：补一次默认源校正就收工
+      _syncDefaultToHealthy();
+      return;
+    }
+
+    if (mounted && gen == _probeGen) {
+      setState(() {
+        _probeTotal = targets.length;
+        _probeDone = hit.length;
+      });
+    }
+
+    // 每行取一条代表条目：第一条 path 像地址的（顺序即选集顺序）。
+    DramaVideo? pickOf(String name) {
+      for (final v in sources[name] ?? const <DramaVideo>[]) {
+        if (v.pathLooksPlayable) return v;
+      }
+      return null;
+    }
+
+    final queue = List<String>.from(pending);
+    final sw = Stopwatch()..start();
+
+    Future<void> worker() async {
+      while (queue.isNotEmpty) {
+        if (!mounted || gen != _probeGen) return;
+        // 预算用完就不再开新的探测；已经在飞的让它自然收尾
+        if (sw.elapsed > kProbeBudget) return;
+        final name = queue.removeAt(0);
+        final v = pickOf(name);
+        if (v == null) {
+          _applyProbe(gen, name, const LineProbeResult.bad('没有可选条目'));
+          continue;
+        }
+        final r = await LineProber.probe(source: _src, video: v);
+        LineProbeCache.put(LineProbeCache.keyOf(d.id, name), r);
+        _applyProbe(gen, name, r);
+      }
+    }
+
+    await Future.wait(
+      List.generate(_kProbeConcurrency, (_) => worker()),
+    );
+    if (gen == _probeGen) _syncDefaultToHealthy();
+  }
+
+  void _applyProbe(int gen, String name, LineProbeResult r) {
+    if (!mounted || gen != _probeGen) return;
+    // 唯一一处「探活反过来改选中项」：默认选中的那条被实测判死时
+    // 换到第一条可播的。用户自己点过的（_userPickedLine）绝不覆盖。
+    final curDied = !_userPickedLine && name == _curSource && !r.ok;
+    setState(() {
+      _probes[name] = r;
+      _probeDone++;
+    });
+    if (curDied) _syncDefaultToHealthy();
+  }
+
+  /// 把当前选中的线路从「已判死」挪到「第一条可播」。
+  ///
+  /// 只在两处调用：探活判定当前默认源死了；或者全部命中缓存时补一次校正。
+  void _syncDefaultToHealthy() {
+    if (!mounted || _userPickedLine) return;
+    final cur = _curSource;
+    if (cur == null) return;
+    final p = _probes[cur];
+    if (p == null || p.ok) return;
+    for (final e in _probes.entries) {
+      if (e.value.ok) {
+        setState(() => _curSource = e.key);
+        return;
+      }
+    }
+  }
+
+  /// 按探活结论排序面板。
+  ///
+  /// 顺序规则见 [orderByProbe]（那边有单测）。用户手动选过线路后原样
+  /// 返回：位置在手指底下跳动会点错线路，这个代价比「最优顺序」大得多。
+  List<String> _applyProbeOrder(List<String> names) {
+    if (_userPickedLine) return names;
+    return orderByProbe(names, _probes);
+  }
+
+  /// 面板标题右侧那行小字
+  String _probeSummary(int total) {
+    if (_probeTotal == 0 || _probes.isEmpty) return '$total 个可用';
+    if (_probeDone < _probeTotal) return '测速中 $_probeDone/$_probeTotal';
+    var ok = 0;
+    var best = 0;
+    for (final p in _probes.values) {
+      if (!p.ok) continue;
+      ok++;
+      if (best == 0 || p.ms < best) best = p.ms;
+    }
+    if (ok == 0) return '实测全部不可播';
+    return '$ok 个可播 · 最快 ${best}ms';
+  }
+
+  @override
+  void dispose() {
+    // 让在跑的探测结果全部作废：页面已经没了，setState 会报错
+    _probeGen++;
+    super.dispose();
+  }
+
   /// 自动续播：在已选源里找到记录的那一集，直接进播放页并跳到上次位置。
   ///
   /// 找不到就什么都不做，安静退回普通详情页 —— 源站删集、改名都会让
   /// 记录对不上，这时候强行起播只会播错集，比不播更糟。
-  void _autoResume(DramaDetail d) {
-    final m = d.sourcesByCn;
+  void _autoResume(DramaDetail d) {    final m = d.sourcesByCn;
     if (m.isEmpty) return;
 
     List<DramaVideo>? list = m[_curSource];
@@ -324,11 +512,11 @@ class _DetailPageState extends State<DetailPage> {
     //   - 橘汁：接口顺序就是官方推荐（自建线在前、QQ 垫底），原样保留；
     //   - kanju：按用户偏好把官方线/直出线分档。
     // 与 pickDefaultSource 用同一个 policy，面板高亮和默认选中才对得上。
-    final sourceNames = sortedSourceNames(
+    final sourceNames = _applyProbeOrder(sortedSourceNames(
       sources,
       pref: PlaybackPrefs.instance.linePref.value,
       policy: _src.lineOrderPolicy,
-    );
+    ));
     final cur = _curSource ?? (sourceNames.isNotEmpty ? sourceNames.first : null);
     final eps = cur == null ? <DramaVideo>[] : (sources[cur] ?? []);
 
@@ -375,11 +563,14 @@ class _DetailPageState extends State<DetailPage> {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
           sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 4,
               crossAxisSpacing: 8,
               mainAxisSpacing: 8,
-              childAspectRatio: 2.1,
+              // 集名长的时候（综艺「20261010(第1期上)」、直播「CCTV5+体育赛事」）
+              // 一格高一点、允许两行，否则 8 个格子会全被截成「20261010…」，
+              // 长得一模一样，用户还是分不出是哪一期。
+              childAspectRatio: _epLabelsLong(eps) ? 1.55 : 2.1,
             ),
             delegate: SliverChildBuilderDelegate(
               (c, i) => _episodeChip(_ordered(eps)[i]),
@@ -394,6 +585,22 @@ class _DetailPageState extends State<DetailPage> {
   /// 按当前排序返回剧集列表（倒序时第 1 集在最后）
   List<DramaVideo> _ordered(List<DramaVideo> eps) =>
       _epDesc ? eps.reversed.toList() : eps;
+
+  /// 这批集名是不是「真名」而不是「第N集」。
+  ///
+  /// 用来决定网格高度：普通剧集的「第12集」只有 4 个字，一格 2.1 比例
+  /// 一行足够；综艺（"20261010(第1期上)"）、直播（"CCTV5+体育赛事"）
+  /// 这类真名要两行才分得清是哪一期，格子必须高一点。
+  ///
+  /// 阈值取「前 24 条里至少 3 条超过 5 个字」：单条长名字（"先导片"）
+  /// 不该把整页拉高，而真名内容几乎每一集都长。
+  bool _epLabelsLong(List<DramaVideo> eps) {
+    var n = 0;
+    for (final e in eps.take(24)) {
+      if (e.epLabel.trim().length > 5) n++;
+    }
+    return n >= 3;
+  }
 
   /// 收藏按钮（详情页右上角）
   ///
@@ -1050,7 +1257,7 @@ class _DetailPageState extends State<DetailPage> {
                       fontSize: tv ? Ts.subtitle : Ts.bodyLg,
                       fontWeight: FontWeight.w600)),
               const SizedBox(width: 6),
-              Text('${names.length} 个可用',
+              Text(_probeSummary(names.length),
                   style: TextStyle(
                       fontSize: tv ? Ts.body : Ts.caption,
                       color: context.palette.textDim)),
@@ -1061,7 +1268,12 @@ class _DetailPageState extends State<DetailPage> {
             names: names,
             current: cur,
             tv: tv,
-            onSelect: (n) => setState(() => _curSource = n),
+            probes: _probes,
+            onSelect: (n) => setState(() {
+              _curSource = n;
+              // 一旦用户自己选过，面板顺序与默认源就不再被探活改动
+              _userPickedLine = true;
+            }),
           ),
         ],
       ),
@@ -1070,6 +1282,10 @@ class _DetailPageState extends State<DetailPage> {
 
   Widget _episodeChip(DramaVideo v) {
     final tv = isTv(context);
+    // 真名要两行才看得清是哪一期（见 [_epLabelsLong]）。TV 上格子本来就
+    // 够高，但字号也大，保持单行更稳。
+    final label = v.epLabel;
+    final twoLine = !tv && label.trim().length > 5;
     // 正在观看的那一集：主色描边 + 淡橙底 + 播放小角标。
     // 之前所有集长得一模一样，用户从详情页回来根本认不出自己看到哪了，
     // 只能靠回想（40 集的剧这基本不可能）。
@@ -1091,12 +1307,15 @@ class _DetailPageState extends State<DetailPage> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text(
-              v.epLabel,
-              maxLines: 1,
+              label,
+              maxLines: twoLine ? 2 : 1,
+              textAlign: TextAlign.center,
               overflow: TextOverflow.ellipsis,
               // TV 下放大集数文字：3 米外 12pt 基本读不出来
               style: TextStyle(
-                fontSize: tv ? Ts.subtitle : Ts.bodySm,
+                // 两行时字号降一档，避免在 40 多像素高的格子里折成三行
+                fontSize: tv ? Ts.subtitle : (twoLine ? Ts.caption : Ts.bodySm),
+                height: 1.15,
                 fontWeight: watching ? FontWeight.w700 : FontWeight.w500,
                 color: watching ? kAccent : context.palette.onSurface,
               ),

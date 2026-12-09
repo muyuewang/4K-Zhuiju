@@ -69,7 +69,11 @@ void main() {
     });
 
     test('title 不是纯数字时不套用 titleOld', () {
-      expect(live('CCTV1', '旧的别名', 1).epLabel, '第1集');
+      // 2026-12-09 行为变更：title 自身有信息量时**用它**，不再退回「第N集」。
+      // 旧实现只要 episode>0 就丢掉 title（这里会显示「第1集」，把 CCTV1 也丢了），
+      // 正是综艺/直播认不出名字的根因。这条用例要守的其实是
+      // 「不要用 titleOld 顶掉 title」—— alias「旧的别名」不该出现。
+      expect(live('CCTV1', '旧的别名', 1).epLabel, 'CCTV1');
     });
 
     test('episode=0 时仍回落到 title', () {

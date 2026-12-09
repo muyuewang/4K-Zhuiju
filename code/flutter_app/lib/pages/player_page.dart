@@ -30,6 +30,7 @@ import '../core/danmaku.dart';
 import '../core/desktop_window.dart';
 import '../core/dlna.dart';
 import '../core/download.dart';
+import '../core/line_probe.dart';
 import '../core/mpv_proxy_env.dart';
 import '../core/layout.dart';
 import '../core/platform.dart';
@@ -409,6 +410,32 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 源的唯一键：优先中文名，退化到 source 标识
   String _srcKey(DramaVideo v) =>
       v.sourceCn.isNotEmpty ? v.sourceCn : v.source;
+
+  // ---------------- 播放失败 → 自动换线路（点播） ----------------
+  //
+  // 详情页的探活能挡掉大部分死线路，但挡不住「探活那一刻活着、
+  // 播放时刚好死掉」和「详情页缓存了 5 分钟前的结论」。用户在这种时候
+  // 看到的画面是黑的 + 一行报错，唯一出路是自己去选集面板里逐条试，
+  // 33 条线路要试到天荒地老。
+  //
+  // 所以这里补一层兜底：起播失败自动跳下一条，最多 3 条、总共 25 秒。
+  // 上限是必须的 —— 断网时每条线路都会连接超时，不设上限就是无限重试，
+  // 用户会看到一个永远在"换线路"的播放器。
+  //
+  // 与直播那条自动换线不共用：直播按 `_lineIdx` 在**同一个源**的多条
+  // 地址间轮转，点播是跨源换（[switchCandidates]），语义不同。
+
+  /// 已经因为「播不出来」自动换过几条
+  int _autoSrcTries = 0;
+
+  /// 第一次自动换线的时刻，用于总预算
+  DateTime? _autoSrcSince;
+
+  /// 已经处理过「运行中报错」的代次，避免同一个 controller 反复触发
+  int _midErrHandled = -1;
+
+  static const int _kAutoSrcMax = 3;
+  static const Duration _kAutoSrcBudget = Duration(seconds: 25);
 
   /// 当前源的全部剧集（按集数排序）
   ///
@@ -1171,6 +1198,9 @@ class _PlayerPageState extends State<PlayerPage> {
         _playErr = null;
         _playLoading = false;
       });
+      // 起来了就说明这条线路此刻是好的：自动换线的预算归零，
+      // 之后中途再断流还能再换 3 条（否则看 2 小时只能用开头那 3 次）。
+      _resetAutoSrc();
       _startHistTimer();
       _saveHistory();
       // 起播即开始「4 秒后收起控制条」：首次进入播放页时控件应该是
@@ -1209,6 +1239,10 @@ class _PlayerPageState extends State<PlayerPage> {
         return;
       }
 
+      // 点播：这条线路播不出来，自动换下一条（详情页探活的兜底）。
+      // 成功接手时直接 return —— 新的 _resolve 已经把界面切回加载态了。
+      if (_autoSwitchLine()) return;
+
       setState(() {
         _ctrl = null;
         _playLoading = false;
@@ -1217,7 +1251,9 @@ class _PlayerPageState extends State<PlayerPage> {
         final base = _humanPlayError(e);
         _playErr = widget.isLive && _liveLines.length > 1
             ? '$base（${_liveLines.length} 条线路都试过了）'
-            : base;
+            : (_autoSrcTries > 0
+                ? '$base（已自动换过 $_autoSrcTries 条线路）'
+                : base);
       });
     }
   }
@@ -1227,6 +1263,15 @@ class _PlayerPageState extends State<PlayerPage> {
   void _onPlayTick() {
     final c = _ctrl;
     if (c == null || !c.value.isInitialized) return;
+
+    // 播放中途挂掉（CDN 掐流、分片 404、解码器崩）：`video_player` 只把
+    // `value.hasError` 置 true，**不抛异常**，所以 `_resolve` 里那个 catch
+    // 覆盖不到这种情况，表现就是画面静止、进度条不动、什么都没提示。
+    if (c.value.hasError) {
+      _onRuntimeError(c);
+      return;
+    }
+
     // 直播永远不触发自动连播。
     //
     // 直播流没有"播完"这回事，但**部分解码器会给 HLS 直播上报一个
@@ -1249,6 +1294,30 @@ class _PlayerPageState extends State<PlayerPage> {
 
     _autoNextHandled = true;
     _scheduleAutoNext();
+  }
+
+  /// 播放进行中报错：同一个 controller 只处理一次，然后走自动换线。
+  void _onRuntimeError(VideoPlayerController c) {
+    if (_midErrHandled == _playGen) return;
+    _midErrHandled = _playGen;
+    // 直播没有「换源」这条出路，重连逻辑还没做，先保持原状不打扰用户
+    if (widget.isLive) return;
+    if (_autoSwitchLine()) return;
+    final msg = c.value.errorDescription ?? '播放中断';
+    unawaited(_failPlay('Source error: $msg'));
+  }
+
+  /// 放弃这条线路，把失败写在播放区里（错误卡片上有「换个源试试」）。
+  Future<void> _failPlay(String why) async {
+    await _disposeCtrl();
+    if (!mounted) return;
+    setState(() {
+      _playLoading = false;
+      final base = _humanPlayError(why);
+      _playErr = _autoSrcTries > 0
+          ? '$base（已自动换过 $_autoSrcTries 条线路）'
+          : base;
+    });
   }
 
   /// 找到当前集的下一集（在当前源内按集数顺序）
@@ -1335,6 +1404,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (auto) _showNotice('自动播放 ${v.epLabel}');
     // 同一集换了剧集条目，之前试过的源记录也要清掉（新的集各源都可能能播）
     _triedSrc.clear();
+    _resetAutoSrc();
     await _resolve(video: v);
   }
 
@@ -1380,6 +1450,7 @@ class _PlayerPageState extends State<PlayerPage> {
     });
     _showNotice(fellBack ? '「$name」没有${_cur.epLabel}，已切到${target.epLabel}' : '切换到「$name」');
     _triedSrc.clear();
+    _resetAutoSrc();
     await _resolve(video: target);
   }
 
@@ -1861,7 +1932,45 @@ class _PlayerPageState extends State<PlayerPage> {
     _triedSrc.add(_srcKey(_cur));
     final pick = cands.first;
     _showNotice('切换到「${_srcKey(pick)}」');
+    // 用户主动换源：自动换线的计数归零，新线路要有完整的重试预算
+    _resetAutoSrc();
     _resolve(video: pick);
+  }
+
+  /// 播放失败时自动跳到下一条线路。返回 true 表示已经接手（调用方应直接 return）。
+  ///
+  /// 判定顺序就是从便宜到贵的：
+  ///   1. 直播走自己的 `_lineIdx` 轮转，这里不管；
+  ///   2. 次数/时间预算用完 → 放弃，把错误摆到脸上；
+  ///   3. 没有未尝试过的候选源 → 放弃（`switchCandidates` 已排除试过的）。
+  bool _autoSwitchLine() {
+    if (widget.isLive) return false;
+    if (_autoSrcTries >= _kAutoSrcMax) return false;
+
+    final since = _autoSrcSince;
+    if (since != null &&
+        DateTime.now().difference(since) > _kAutoSrcBudget) {
+      return false;
+    }
+
+    final cands = _switchCandidates;
+    if (cands.isEmpty) return false;
+
+    final from = _srcKey(_cur);
+    final pick = cands.first;
+    _autoSrcSince ??= DateTime.now();
+    _autoSrcTries++;
+    _triedSrc.add(from);
+    // 提示必须说清「从哪换到哪」：画面会黑一下再亮，不解释用户会以为
+    // 是自己网络抖了，或者以为播放器坏了。
+    _showNotice('「$from」播不出来，已自动换到「${_srcKey(pick)}」');
+    unawaited(_resolve(video: pick));
+    return true;
+  }
+
+  void _resetAutoSrc() {
+    _autoSrcTries = 0;
+    _autoSrcSince = null;
   }
 
   bool get _canSwitch => _switchCandidates.isNotEmpty;
@@ -2628,13 +2737,23 @@ class _PlayerPageState extends State<PlayerPage> {
   Widget _episodeGrid({int crossAxisCount = 4, EdgeInsets? padding}) {
     final eps = _curEpisodes;
     final tv = tvModeOn;
+    // 综艺/直播的集名是真名（"20261010(第1期上)" / "CCTV5+体育赛事"），
+    // 一行放不下。格子在长名字时放高、允许两行，否则一排格子全被截成
+    // 一样的前缀，用户还是分不出是哪一期。判据与详情页一致。
+    var longN = 0;
+    for (final e in eps.take(24)) {
+      if (e.epLabel.trim().length > 5) longN++;
+    }
+    final twoLine = longN >= 3;
     return GridView.builder(
       padding: padding ?? const EdgeInsets.fromLTRB(12, 4, 12, 16),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: crossAxisCount,
         crossAxisSpacing: 8,
         mainAxisSpacing: 8,
-        childAspectRatio: tv ? 1.5 : 1.75,
+        childAspectRatio: tv
+            ? (twoLine ? 1.15 : 1.5)
+            : (twoLine ? 1.35 : 1.75),
       ),
       itemCount: eps.length,
       itemBuilder: (c, i) {
@@ -2673,10 +2792,14 @@ class _PlayerPageState extends State<PlayerPage> {
               children: [
                 Text(
                   e.epLabel,
-                  maxLines: 1,
+                  maxLines: twoLine ? 2 : 1,
+                  textAlign: TextAlign.center,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: tv ? Ts.bodyLg : Ts.bodySm,
+                    fontSize: tv
+                        ? Ts.bodyLg
+                        : (twoLine ? Ts.caption : Ts.bodySm),
+                    height: 1.15,
                     color: (active || picked) ? Colors.white : Colors.white70,
                     fontWeight: (active || picked)
                         ? FontWeight.w700
@@ -2716,6 +2839,9 @@ class _PlayerPageState extends State<PlayerPage> {
         final n = _sourceNames[i];
         final active = n == cur;
         final cnt = widget.sources[n]?.length ?? 0;
+        // 详情页探活的结论直接复用（静态缓存，5 分钟有效）。
+        // 播放失败时用户就是在这里选线路的，不标出来等于让他重新赌一遍。
+        final probe = LineProbeCache.get(LineProbeCache.keyOf(widget.dramaId, n));
         final body = GestureDetector(
           onTap: active ? null : () => _switchToSource(n),
           child: Container(
@@ -2740,6 +2866,16 @@ class _PlayerPageState extends State<PlayerPage> {
                     ),
                   ),
                 ),
+                if (probe != null) ...[
+                  Text(
+                    probe.ok ? '${probe.ms}ms' : '不可用',
+                    style: TextStyle(
+                      fontSize: tv ? Ts.body : Ts.caption,
+                      color: probe.ok ? kOnVideoDim : SemColor.danger,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Text('$cnt 集',
                     style: TextStyle(
                         fontSize: tv ? Ts.body : Ts.caption,

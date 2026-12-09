@@ -151,6 +151,16 @@ def req_auto(sess, url, params, pl, proxy, **kw):
         r2 = req(sess, url, params, proxy=proxy, **kw)
         if r2['status'] != -1:
             return r2
+    # 挑战式验证：首访 403 并下发 Set-Cookie，带 cookie 重发才 200。
+    # 与宿主 cookieJar 语义一致，只对清单开了 cookieJar 的源生效。
+    # requests 会自动把 Set-Cookie 收进 session，所以这里重发一次即可。
+    # 2026-12-09 补：剧踪搜索「凡人修仙传」首访 403、重发 200 带 20KB 结果，
+    # 漏了这步就会把一个好源判成死源。
+    if r['status'] in (401, 403) and pl.get('cookieJar'):
+        r2 = req(sess, url, params, proxy=proxy, **kw)
+        if r2['status'] not in (401, 403, -1):
+            r2['cookieRetry'] = True
+            return r2
     return r
 
 
@@ -441,11 +451,42 @@ def resolve_html_page(pl, sess, page_url, proxy):
 # ---------------------------------------------------------------- 播放探测
 
 def probe_media(url, sess, referer, proxy, timeout=20, depth=2):
-    """探一个播放地址：状态 / 首字节 / 类型 / m3u8 分片。"""
-    hdr = {'Referer': referer or url, 'Accept': '*/*'}
+    """探一个播放地址：状态 / 首字节 / 类型 / m3u8 分片。
+
+    Referer 必须**先不带**试一次，403/401 才补上再试一次。
+
+    2026-12-09 踩过：看剧的「高清-官方B」走字节 CDN（bdxiguavod /
+    onewsvod / toutiaovod），带 `Referer: https://kanju.ai/` 一律 403，
+    不带则 200 video/mp4。原先这里无条件塞 Referer，把一条好好的 720P
+    官方线判成死线，还得出「高清-官方 全是坑」的错误结论。
+    kanju 网页本身也印证这点：index.html 里有
+    `<meta name="referrer" content="no-referrer">`，浏览器压根不发 Referer。
+
+    反过来有些站（fuying4k、kvm4k）只认 Referer，所以不能直接删掉这个头，
+    只能「先裸试，失败再补」。
+    """
+    # `Referer: None` 是 requests 的「显式不发这个头」写法，必须这样写：
+    # mk_session 把清单的 defaultHeaders（含 Referer）灌进了 session，
+    # 只传 headers={'Accept': '*/*'} 是盖不掉 session 级 Referer 的。
+    base_hdr = {'Accept': '*/*', 'Referer': None}
+    # 换票后直接给图片地址的，不用再发请求：看剧「1080P-官方Z」就是把
+    # 一张 byteimg 的 .jpg 当占位图返回，形态和防盗链回图一模一样。
+    if re.search(r'\.(jpe?g|png|gif|webp|avif)(\?|#|$)', url, re.I):
+        return {'status': 200, 'ttfb': 0, 'ms': 0, 'ctype': 'image/*',
+                'size': 0, 'err': '', 'referer': 'none', 'kind': 'image',
+                'ok': False, 'seg': None,
+                'note': '换票给的就是图片地址（占位图）'}
+    hdr = dict(base_hdr)
+    used_referer = False
     r = req(sess, url, headers=hdr, timeout=timeout, proxy=proxy, stream=True)
+    if r['status'] in (401, 403) and referer:
+        h2 = dict(base_hdr, Referer=referer)
+        r2 = req(sess, url, headers=h2, timeout=timeout, proxy=proxy, stream=True)
+        if r2['status'] in (200, 206):
+            hdr, r, used_referer = h2, r2, True
     res = {'status': r['status'], 'ttfb': r['ttfb'], 'ms': r['ms'],
            'ctype': r['ctype'], 'size': r['size'], 'err': r['err'],
+           'referer': 'sent' if used_referer else 'none',
            'kind': '', 'ok': False, 'seg': None, 'note': ''}
     if r['status'] not in (200, 206):
         res['note'] = 'HTTP %s %s' % (r['status'], r['err'])
