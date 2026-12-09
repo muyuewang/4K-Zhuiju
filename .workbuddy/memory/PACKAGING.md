@@ -1,6 +1,6 @@
 # 打包步骤（Windows 与 APK）
 
-> 最后实测：2026-11-18，v1.11.13 / build 38。
+> 最后实测：2026-12-09，v1.11.23 / build 48。
 > 本文只记**可复现的命令**和**踩过的坑**，不写推测。
 > 环境：Windows + Git Bash / CMake 在 `C:\Program Files\CMake\bin`、Flutter 在 `C:\flutter_sdk`。
 
@@ -141,6 +141,21 @@ grep -c "resolveRequired" build/windows/app.so
 grep -c "ticket" build/windows/app.so
 ```
 
+> **坑 2c：`grep` 搜不到中文不代表新代码没进包。**
+> AOT 快照里的非 ASCII 字符串是 **UTF-16LE**（TwoByteString），`grep -a "退回不限年份"`
+> 恒为 0，`grep -a "kYearBackfillBelow"` 也为 0（常量名被 AOT 裁掉，正常）。
+> 2026-12-09 因此误判过一次「app.so 是旧的」。按编码搜：
+>
+> ```bash
+> python -c "
+> b=open('build/windows/x64/runner/Release/data/app.so','rb').read()
+> for s in ('退回不限年份','近年（'):
+>     print(s, b.count(s.encode('utf-16-le')), b.count(s.encode('utf-8')))
+> "
+> ```
+>
+> 判据：**utf-16-le 命中 ≥1 即新代码在包内**。纯 ASCII 字面量（如 `resolveLine`）两种编码都对。
+
 ### 2.4 第三步：手工安装（不用 `cmake --install`）
 
 ```bash
@@ -280,6 +295,10 @@ ls -l dist/v1.11.13/*.zip
 ```
 
 三者应该都是本次构建时间，且 `data/app.so` 不早于 `zhuiju.exe`。
+
+> **只改 Dart 时 `zhuiju.exe` 的时间戳不会变**（2026-12-09 实测：exe 还是 11-18 的），
+> 因为 runner 的 C++ 部分没变，MSBuild 增量跳过链接，Dart 代码全在 `app.so` 里。
+> 这是正常的，判据看 `data/app.so` 是否本次生成 + 上面的中文串校验，别拿 exe 时间戳当证据。
 
 ---
 
