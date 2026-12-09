@@ -281,7 +281,13 @@ class _DetailPageState extends State<DetailPage> {
     await Future.wait(
       List.generate(_kProbeConcurrency, (_) => worker()),
     );
-    if (gen == _probeGen) _syncDefaultToHealthy();
+    if (!mounted || gen != _probeGen) return;
+    // 预算用完时可能还有几条没轮到。把总数收回成「实际测过的」，
+    // 否则标题会永远停在「测速中 9/12」——看起来像卡死了。
+    if (_probeDone < _probeTotal) {
+      setState(() => _probeTotal = _probeDone);
+    }
+    _syncDefaultToHealthy();
   }
 
   void _applyProbe(int gen, String name, LineProbeResult r) {
