@@ -241,7 +241,9 @@ class RemoteJsSource implements DataSource, SourceGrouped, SearchUnsupported {
     // 年份筛选要**整组一致**打开或关闭：交错合并后无法分辨哪条来自
     // 哪个子分类，半开半关会让「当年」和「全部」混在同一屏里，
     // 用户看到的就是「筛了没筛一样」。
-    final year = manifest.listYearFilter ? '${DateTime.now().year}' : '';
+    final filterYear = manifest.listYearFilter;
+    final now = DateTime.now().year;
+
     Future<List<List<Drama>>> run(String? y) => Future.wait(ids.map((id) async {
           try {
             return await _loadList(req, <String, String>{
@@ -256,24 +258,24 @@ class RemoteJsSource implements DataSource, SourceGrouped, SearchUnsupported {
           }
         }));
 
-    var groups = await run(year.isEmpty ? null : year);
+    // 每一年各自交错合并后再按年串接：当年整体在前，不足的部分才由
+    // 去年、前年补在后面。见 [loadRecentYearTiers]。
+    Future<List<Drama>> byYear(String? y) async => _interleave(await run(y));
 
-    // 当年全空 → 退回不限年份再拉一次（元旦刚过、片库还没上新）。
-    // 只在第一页兜底：后面的页空了是真翻到底了，退回去会让用户
-    // 在两套排序之间反复翻页，永远翻不到头。
-    if (year.isNotEmpty &&
-        page == 1 &&
-        groups.every((g) => g.isEmpty)) {
-      debugPrint('[PLUGIN] ${manifest.id} 当年（$year）全部子分类无内容，退回不限年份');
-      groups = await run(null);
+    final List<Drama> merged;
+    if (!filterYear || page > 1) {
+      // 翻页只取当年：补年只在第一页做，否则年份和页码会互相错位。
+      merged = await byYear(filterYear ? '$now' : null);
+    } else {
+      merged = await loadRecentYearTiers(byYear);
     }
 
     // 全部子分类都失败才报错，让界面给出可重试的提示；
     // 只判 page==1 是因为翻到后面本来就可能是空页
-    if (groups.every((g) => g.isEmpty) && page == 1) {
+    if (merged.isEmpty && page == 1) {
       throw PluginFetchException('${manifest.name} 暂时取不到内容，请稍后重试');
     }
-    return preferNewYearFirst(_interleave(groups));
+    return preferNewYearFirst(merged);
   }
 
   /// 单分类拉一页，按清单开关附加年份筛选。
@@ -294,13 +296,13 @@ class RemoteJsSource implements DataSource, SourceGrouped, SearchUnsupported {
     };
     if (!manifest.listYearFilter) return _loadList(req, base);
 
-    final year = '${DateTime.now().year}';
-    final out = await _loadList(req, <String, String>{...base, 'year': year});
-    if (out.isEmpty && page == 1) {
-      debugPrint('[PLUGIN] ${manifest.id} 当年（$year）无内容，退回不限年份');
-      return _loadList(req, base);
-    }
-    return out;
+    Future<List<Drama>> byYear(String? year) =>
+        _loadList(req, <String, String>{...base, if (year != null) 'year': year});
+
+    // 翻页只取当年：补年只在第一页做，否则年份和页码会互相错位。
+    if (page > 1) return byYear('${DateTime.now().year}');
+
+    return loadRecentYearTiers(byYear);
   }
 
   /// 交错合并多组条目并去重。

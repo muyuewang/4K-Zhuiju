@@ -146,4 +146,83 @@ void main() {
       expect(preferNewYearFirst([_d('x', 2022)]).length, 1);
     });
   });
+
+  group('当年不够就往前补年', () {
+    int now = 2026;
+    late List<String?> calls;
+
+    setUp(() {
+      now = 2026;
+      calls = <String?>[];
+    });
+
+    /// 按年份返回假数据，并记录调用顺序。
+    Future<List<Drama>> Function(String?) fake(Map<String?, int> byYear) {
+      return (String? y) async {
+        calls.add(y);
+        final n = byYear[y] ?? 0;
+        return [for (var i = 0; i < n; i++) _d('${y}_$i', int.tryParse(y ?? '') ?? 0)];
+      };
+    }
+
+    test('当年满一页就不再往前拉（只发 1 次请求）', () async {
+      final out = await loadRecentYearTiers(fake({'2026': 20}), now: now);
+      expect(calls, ['2026']);
+      expect(out.length, 20);
+    });
+
+    test('当年不足阈值 → 拉去年补，凑够就停', () async {
+      final out = await loadRecentYearTiers(
+        fake({'2026': 5, '2025': 20, '2024': 20}),
+        now: now,
+      );
+      expect(calls, ['2026', '2025']);
+      expect(out.length, 25);
+      // 当年在前，去年补在后
+      expect(out.first.name, '2026_0');
+      expect(out.last.name, '2025_19');
+    });
+
+    test('去年也没有 → 继续补前年，最多 3 档', () async {
+      final out = await loadRecentYearTiers(
+        fake({'2026': 2, '2025': 0, '2024': 3}),
+        now: now,
+      );
+      expect(calls, ['2026', '2025', '2024']);
+      expect(out.length, 5, reason: '年份用尽但不足阈值，不再无限往前拉');
+    });
+
+    test('三档全空且允许兜底 → 退回不限年份', () async {
+      final out = await loadRecentYearTiers(
+        fake({null: 9}),
+        now: now,
+      );
+      expect(calls, ['2026', '2025', '2024', null]);
+      expect(out.length, 9);
+    });
+
+    test('翻页时不兜底（第 2 页空了就是真到底了）', () async {
+      final out = await loadRecentYearTiers(
+        fake({null: 9}),
+        now: now,
+        fallbackToAllYears: false,
+      );
+      expect(calls, ['2026', '2025', '2024']);
+      expect(out, isEmpty);
+    });
+
+    test('同一部片出现在两个年份档里只留一条', () async {
+      Future<List<Drama>> fetch(String? y) async {
+        calls.add(y);
+        return [
+          _d('dup', y == '2026' ? 2026 : 2025),
+          _d('${y}_only', int.tryParse(y ?? '') ?? 0),
+        ];
+      }
+
+      final out = await loadRecentYearTiers(fetch, now: now);
+      expect(out.map((e) => e.name),
+          ['dup', '2026_only', '2025_only', '2024_only']);
+    });
+  });
 }

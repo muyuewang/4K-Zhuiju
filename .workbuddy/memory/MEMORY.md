@@ -94,6 +94,16 @@ GitHub 仓库 `muyuewang/4K-Zhuiju`。
 - 取址是**两阶段**：`resolve/{episodeToken}` 出 33 条 `line_options`，官方线
   （10 条）的 `url` 是 `resolve://<票据>`，需再 POST `resolve-line` 换真实地址。
   别按 `http` 前缀过滤线路 —— 官方线可播率 100%，普通线只有 39%。
+- **分类接口支持 `year`**（全项目唯一）：`/v1/browse/catalog?...&year=2026`
+  实测 20/20 落在当年。清单开 `listYearFilter` + query 写 `"year": "{year}"`，
+  值是宿主运行时取设备系统时间，**不写进配置**。其余源（4K路线/金鹰/云影）
+  对 `year` 静默忽略（返回逐字节相同），别统一加。
+- 还可以用 `genre=剧情`（生效）；`sort`/`region`/`years` 无效（静默忽略）。
+- 探测脚本 `code/tools/probe_year_filter.py`；改字段或参数前先跑它，
+  别靠猜。
+- 当年条数不足 12（一页 20 的 60%）会往去年、前年补，**只补第 1 页**，
+  翻页只看当年 —— 见 `lib/core/source/new_year_first.dart` 的
+  `loadRecentYearTiers()`。阈值 `kYearBackfillBelow` 可调，别写死年份。
 
 ### 看剧源（zhuiju 橘汁）
 
