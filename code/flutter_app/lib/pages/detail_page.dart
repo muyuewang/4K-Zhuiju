@@ -13,7 +13,9 @@ import '../core/layout.dart';
 import '../core/line_probe.dart';
 import '../core/models.dart';
 import '../core/playback_prefs.dart';
+import '../core/search/global_search.dart';
 import '../core/source/data_source.dart';
+import '../core/source/offline_source.dart';
 import '../core/source/registry.dart';
 import '../core/source_picker.dart';
 import '../theme.dart';
@@ -129,6 +131,19 @@ class _DetailPageState extends State<DetailPage> {
   /// 用户是否手动点过线路胶囊。点过之后不再自动重排、不再自动改默认源。
   bool _userPickedLine = false;
 
+  /// 用户点选那一刻**屏幕上**的线路顺序（快照）。
+  ///
+  /// 以前这里只有一个 boolean：点过就退回站点原序，结果整排线路在点击同一帧
+  /// 跳回原样 —— 2026-12-10 用户截图报的就是这个（「选中快的线路后整个排版
+  /// 变一下」）。锁的必须是「看起来的顺序」，见 [orderByLocked]。
+  List<String>? _lockedOrder;
+
+  /// 正在为「换源打开」做全局搜索
+  bool _switching = false;
+
+  /// 换源过程的进度 / 失败说明（显示在错误页按钮旁）
+  String _switchNote = '';
+
   /// 探活代次。离开页面 / 重新加载时 +1，让在跑的结果作废。
   int _probeGen = 0;
 
@@ -170,6 +185,7 @@ class _DetailPageState extends State<DetailPage> {
     setState(() {
       _loading = true;
       _err = null;
+      _switchNote = '';
     });
     try {
       final d = await _src.detail(widget.dramaId);
@@ -196,10 +212,124 @@ class _DetailPageState extends State<DetailPage> {
       // 续播（wantsResume）时不探 —— 那种情况用户已经要跳走了。
       if (!widget.wantsResume) unawaited(_startProbe(d));
     } catch (e) {
+      // **必须留日志**：详情页曾经是这个项目里唯一的静默失败点 ——
+      // 2026-12-10 用户从「最近播放」进来看到「连接超时」，而 app.log
+      // 里一行都没有，只能靠猜是哪个源、哪个 id 挂了。
+      debugPrint('[DETAIL] 加载失败 src=${_src.id} id=${widget.dramaId} '
+          'title=${widget.title ?? ''} err=$e');
       if (!mounted) return;
       setState(() {
         _loading = false;
         _err = friendlyError(e);
+      });
+    }
+  }
+
+  /// 出错时用来「换一个源打开同一部剧」的关键词。
+  ///
+  /// 只用剧名，不用 id：换源的意义就是**换一套 id 体系**，拿旧 id 去新源
+  /// 查必然 404。没有剧名（某些入口只传了 id）就没法换，按钮不显示。
+  ///
+  /// **要剥掉副标题**：采集站的标题常带自家加工（「凡人修仙传：风起天南」），
+  /// 拿去别的源搜基本命中不了；主名才是各站通用的键。
+  String get _switchKeyword => switchSearchKeyword(widget.title ?? '');
+
+  /// 错误页那句「那怎么办」。
+  ///
+  /// 原来这里只有「连接超时，请检查网络」—— 把源站域名失效说成用户的网络
+  /// 问题，用户重试十次也一样。必须说清是**哪个源**、以及**换源**这个出路。
+  String get _errHint {
+    final base = _src is OfflineSource
+        ? '这条记录原来所在的源已经不在了（停用，或源配置还没加载）。'
+            '重试没用，换一个源打开同一部剧试试。'
+        : '这条记录来自「${_src.displayName}」。连不上通常是该源域名失效'
+            '或被网络拦截，重试多半还是超时。可以换一个源打开同一部剧。';
+    final note = _switchNote.trim();
+    return note.isEmpty ? base : '$base\n$note';
+  }
+
+  /// 错误页的第二个按钮：换源打开。
+  Widget? _switchAction() {
+    if (_switchKeyword.isEmpty) return null;
+    return OutlinedButton.icon(
+      onPressed: _switching ? null : _switchSource,
+      icon: _switching
+          ? const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.swap_horiz_rounded, size: 18),
+      label: Text(_switching ? '正在查找…' : '换个源打开'),
+    );
+  }
+
+  /// 加载失败后，把同一部剧换到别的源上打开。
+  ///
+  /// 为什么需要它：历史/收藏里存的是「当时那个源 + 那个 id」。源停用、
+  /// 域名失效之后，这条记录点进去只有一句「连接超时」，重试一万次也一样
+  /// —— 用户手上没有任何出口。全局搜一遍剧名，从别的源打开，是唯一
+  /// 能让这条旧记录重新可用的办法。
+  Future<void> _switchSource() async {
+    final kw = _switchKeyword;
+    if (kw.isEmpty) return;
+    setState(() {
+      _switching = true;
+      _switchNote = '正在其他源查找「$kw」';
+    });
+    try {
+      final res = await GlobalSearchService.instance.search(
+        kw,
+        onPartial: (_, p) {
+          if (!mounted) return;
+          if (p.done >= p.total) return;
+          setState(() => _switchNote = '正在查找 ${p.done}/${p.total}');
+        },
+      );
+      if (!mounted) return;
+      // 优先「名字里真的含关键词」的命中，其次才退到第一个别的源：
+      // 模糊搜索结果里前排常混进同演员/同系列的其他剧，直接取第一条
+      // 会把用户带到另一部片子上去。
+      Drama? hit;
+      for (final d in res.results) {
+        if (d.id.isEmpty) continue;
+        if (d.sourceId == _src.id) continue;
+        if (d.name.contains(kw)) {
+          hit = d;
+          break;
+        }
+        hit ??= d;
+      }
+      if (hit == null) {
+        setState(() {
+          _switching = false;
+          _switchNote = res.allUnsupported
+              ? '其他源都不支持搜索，没法自动换源'
+              : '其他源没找到「$kw」，可以回搜索页手动找';
+        });
+        return;
+      }
+      // 闭包里类型提升会失效，先钉成非空局部变量
+      final picked = hit;
+      debugPrint('[DETAIL] 换源打开：${_src.id} → ${picked.sourceId} / ${picked.id}');
+      setState(() => _switching = false);
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => DetailPage(
+            dramaId: picked.id,
+            title: picked.name,
+            sourceId: picked.sourceId,
+            initialCover: picked.cover.best,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('[DETAIL] 换源失败：$e');
+      if (!mounted) return;
+      setState(() {
+        _switching = false;
+        _switchNote = '换源失败：${friendlyError(e)}';
       });
     }
   }
@@ -329,10 +459,16 @@ class _DetailPageState extends State<DetailPage> {
 
   /// 按探活结论排序面板。
   ///
-  /// 顺序规则见 [orderByProbe]（那边有单测）。用户手动选过线路后原样
-  /// 返回：位置在手指底下跳动会点错线路，这个代价比「最优顺序」大得多。
+  /// 三条规则，按优先级：
+  ///   1. **用户点过** → 永远用 [_lockedOrder] 快照，一点都不能动；
+  ///   2. **探活进行中** → 保持原序。每测完一条就整排重排，用户手指底下
+  ///      的胶囊会一直挪位置（4 路并发 = 至少 3 次）；等全部测完一次性
+  ///      排到位，只有一次变化，且多半发生在用户已经点过（= 第 1 条）之后；
+  ///   3. **测完了** → [orderByProbe]（那边有单测）。
   List<String> _applyProbeOrder(List<String> names) {
-    if (_userPickedLine) return names;
+    final locked = _lockedOrder;
+    if (locked != null) return orderByLocked(locked, names);
+    if (_probeTotal > 0 && _probeDone < _probeTotal) return names;
     return orderByProbe(names, _probes);
   }
 
@@ -526,7 +662,12 @@ class _DetailPageState extends State<DetailPage> {
             style: const TextStyle(fontSize: Ts.subtitle),
           ),
         ),
-        body: ErrorView(message: _err!, onRetry: _load),
+        body: ErrorView(
+          message: _err!,
+          onRetry: _load,
+          hint: _errHint,
+          action: _switchAction(),
+        ),
       );
     }
     return Scaffold(body: _buildBody());
@@ -1298,8 +1439,11 @@ class _DetailPageState extends State<DetailPage> {
             probes: _probes,
             onSelect: (n) => setState(() {
               _curSource = n;
-              // 一旦用户自己选过，面板顺序与默认源就不再被探活改动
+              // 一旦用户自己选过，面板顺序与默认源就不再被探活改动。
+              // 冻的是**此刻屏幕上的顺序**（names 已经是排好的展示序），
+              // 不是站点原序 —— 否则这一帧整排就跳回去了。
               _userPickedLine = true;
+              _lockedOrder ??= List<String>.of(names);
             }),
           ),
         ],

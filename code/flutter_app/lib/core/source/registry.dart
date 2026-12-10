@@ -209,3 +209,14 @@ class SourceRegistry {
   /// 当前源
   DataSource get now => current.value;
 }
+
+/// 历史/收藏记录里的 `sourceId` 是否已经指向一个不存在的源。
+///
+/// 界面上这条信息必须在**点之前**给：源停用或域名失效之后，那条记录点进去
+/// 只能干等超时（2026-12-10 用户报的「最近播放点进去就没法看了」）。
+///
+/// 空 `sourceId` 是升级前的老数据，[SourceRegistry.byId] 会退回当前源，
+/// 那些记录仍然能打开，不能标成失效。
+bool isSourceGone(String sourceId) =>
+    sourceId.isNotEmpty &&
+    SourceRegistry.instance.byId(sourceId) is OfflineSource;

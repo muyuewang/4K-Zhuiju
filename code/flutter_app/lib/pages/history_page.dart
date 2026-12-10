@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../core/history.dart';
 import '../core/layout.dart';
+import '../core/source/registry.dart';
 import '../theme.dart';
 import '../widgets/tv_focus.dart';
 import 'detail_page.dart';
@@ -117,13 +118,43 @@ class HistoryPage extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    r.dramaName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: tv ? Ts.subtitle : Ts.bodyLg,
-                        fontWeight: FontWeight.w600),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          r.dramaName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: tv ? Ts.subtitle : Ts.bodyLg,
+                              fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      // 记录所属的源已经不在（停用 / 域名失效）时提前说清楚。
+                      //
+                      // 2026-12-10 用户报「最近播放点进去就没法看了」：
+                      // 停用源（dytt / liangzi / bofeng）的历史记录仍然留在
+                      // 列表里，点进去只能干等 8 秒 TCP 超时，而且报的是
+                      // 「请检查网络」，看起来像 App 坏了。标签把这件事
+                      // 提前到**点之前**说，用户就不会白点一次。
+                      if (isSourceGone(r.sourceId)) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: SemColor.danger.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(R.bar),
+                          ),
+                          child: const Text(
+                            '源已失效',
+                            style: TextStyle(
+                                fontSize: Ts.caption,
+                                color: SemColor.danger),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 5),
                   Text(

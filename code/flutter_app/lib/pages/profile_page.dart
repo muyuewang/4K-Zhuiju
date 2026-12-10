@@ -501,6 +501,29 @@ class ProfilePage extends StatelessWidget {
                             fontSize: 10, color: Colors.white),
                       ),
                     ),
+                    // 记录所属的源已经不在时，在**点之前**说清楚。
+                    // 否则点进去只有 8 秒 TCP 超时 + 一句「请检查网络」，
+                    // 用户会以为 App 或自己的网坏了（2026-12-10 报的）。
+                    if (isSourceGone(r.sourceId))
+                      Positioned(
+                        left: 3,
+                        top: 3,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: SemColor.danger.withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            '源已失效',
+                            style: TextStyle(
+                                fontSize: 9,
+                                height: 1.2,
+                                color: Colors.white),
+                          ),
+                        ),
+                      ),
                     Positioned(
                       right: 3,
                       top: 3,

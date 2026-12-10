@@ -75,6 +75,9 @@ class SourceChipBar extends StatelessWidget {
     final dead = probe?.dead ?? false;
     final showsMs = probe?.ok ?? false;
 
+    /// 标签槽宽度（ms / 不可用）。见下方 SizedBox 上的注释。
+    final slotW = tv ? 50.0 : 38.0;
+
     // 名字颜色：选中 > 正常 > 判死（压暗到接近背景，但还能读出来）
     final nameColor = active
         ? Colors.white
@@ -115,7 +118,11 @@ class SourceChipBar extends StatelessWidget {
                 style: TextStyle(
                   fontSize: tv ? Ts.subtitle : Ts.bodySm,
                   color: nameColor,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  // **字重不能随选中变**。选中态原来是 w600，字一粗整条胶囊
+                  // 就宽出 2~4px，`Wrap` 重新折行，同一行后面的线被挤到下一行
+                  // —— 用户点一下就看到「整个排版变了一下」（2026-12-10 截图）。
+                  // 选中已经靠橙底 + 白字区分，够醒目，不必再加粗。
+                  fontWeight: FontWeight.w400,
                   // 判死加删除线：只压暗颜色在浅色主题下差别太小，
                   // 用户扫一眼分不出「这条死了」和「这条没选中」
                   decoration:
@@ -123,29 +130,41 @@ class SourceChipBar extends StatelessWidget {
                   decorationColor: context.palette.textDim,
                 ),
               ),
-              if (probe != null) ...[
-                if (showsMs || dead) ...[
-                  SizedBox(width: tv ? 8 : 5),
-                  Text(
-                    showsMs ? '${probe.ms}ms' : '不可用',
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontSize: tv ? Ts.body : Ts.caption,
-                      // 选中态底色是主色，danger 压在上面看不清，改用半透明白
-                      color: active
-                          ? Colors.white.withValues(alpha: 0.75)
-                          : (showsMs
-                              ? context.palette.textDim
-                              : SemColor.danger),
-                      fontWeight: FontWeight.w500,
-                      // 数字要等宽，否则一串线路的 ms 上下不对齐，看着像乱的
-                      fontFeatures: const [
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
+              // 标签槽**宽度固定**，还没测的线路也占着同样位置。
+              //
+              // 否则每测完一条，胶囊就突然长出 `129ms`、宽出 40px，
+              // `Wrap` 在这一刻重新折行 —— 用户眼看着整排位置挪动，
+              // 手指底下的胶囊已经换了（2026-12-10 用户截图：点选后
+              // 「整个排版变一下」）。
+              //
+              // 预留下来之后，测前测后宽度一模一样，变的是字的有无，
+              // 不是位置。38 是按 `2399ms`（tabular 6 字符）量的；
+              // `不可用`（3 个汉字）也在这个宽度内。
+              SizedBox(width: tv ? 8 : 5),
+              SizedBox(
+                width: slotW,
+                child: probe == null || (!showsMs && !dead)
+                    // 未测 / 未测出：什么都不写，但**位置照留**。
+                    ? null
+                    : Text(
+                        showsMs ? '${probe.ms}ms' : '不可用',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: tv ? Ts.body : Ts.caption,
+                          // 选中态底色是主色，danger 压在上面看不清，改用半透明白
+                          color: active
+                              ? Colors.white.withValues(alpha: 0.75)
+                              : (showsMs
+                                  ? context.palette.textDim
+                                  : SemColor.danger),
+                          fontWeight: FontWeight.w500,
+                          // 数字要等宽，否则一串线路的 ms 上下不对齐，看着像乱的
+                          fontFeatures: const [
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
+              ),
             ],
           ),
         ),

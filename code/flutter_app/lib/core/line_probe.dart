@@ -209,6 +209,40 @@ List<String> orderByProbe(
   return out;
 }
 
+/// 按「用户点选那一刻屏幕上的顺序」输出。
+///
+/// 为什么需要单独一个函数：**锁顺序不能退回站点原序**。
+///
+/// 2026-12-10 用户截图报「选中快的线路后，整个线路的排版顺序都会变一下」：
+/// 当时 [orderByProbe] 排好的面板（`pylg 129ms` 在最前），用户一点，
+/// 逻辑就切到「已交互，别动」分支直接返回 `names` —— 那是**源站原始顺序**，
+/// 于是整排线路在点击的同一帧跳回原样，位置全变。用户点的是"最好的那条"，
+/// 眼睛却因此丢失了刚才记住的坐标。
+///
+/// 正确做法是把「看起来的顺序」冻成快照。切集后线路集合会变
+/// （看剧每集 17~31 条不等），所以：
+///
+///   - 快照里的线这一集还有 → 保持快照里的位置；
+///   - 这一集新增的（快照里没有）→ 按原序追加到末尾。
+///
+/// 新增的绝不插进中间：用户眼熟的那一片要保持原样，生面孔放最后
+/// 也不会误点。
+List<String> orderByLocked(List<String> locked, List<String> names) {
+  if (locked.isEmpty) return names;
+  final live = names.toSet();
+  final out = <String>[];
+  for (final n in locked) {
+    // remove 返回 true 表示这一集还有这条线；顺带从 live 里摘掉，
+    // 剩下的就是需要追加的新线。
+    if (live.remove(n)) out.add(n);
+  }
+  if (live.isEmpty) return out;
+  for (final n in names) {
+    if (live.contains(n)) out.add(n);
+  }
+  return out;
+}
+
 class LineProber {
   LineProber._();
 

@@ -282,6 +282,36 @@ void main() {
     });
   });
 
+  group('orderByLocked 冻结顺序', () {
+    test('点选后按快照输出，不退回站点原序', () {
+      // 用户 2026-12-10 报的 bug：面板已按探活排成 pylg/pylg2/…，
+      // 一点 pylg 就整排跳回站点原序。快照必须和屏幕上看到的一致。
+      const onScreen = ['pylg', 'zijianm3u8', 'bfzym3u8', 'qsvip'];
+      const fromSite = ['bfzym3u8', 'qsvip', 'zijianm3u8', 'pylg'];
+      expect(orderByLocked(onScreen, fromSite), onScreen);
+    });
+
+    test('切集后消失的线路从快照里摘掉，其余位置不变', () {
+      const locked = ['fast', 'mid', 'slow'];
+      expect(orderByLocked(locked, ['slow', 'fast']), ['fast', 'slow']);
+    });
+
+    test('切集后新增的线路追加到末尾，不插进中间', () {
+      const locked = ['fast', 'mid', 'slow'];
+      const now = ['fresh', 'fast', 'slow', 'mid', 'later'];
+      expect(orderByLocked(locked, now), ['fast', 'mid', 'slow', 'fresh', 'later']);
+    });
+
+    test('快照为空（用户没点过）时原样返回，交给 orderByProbe', () {
+      const names = ['A', 'B'];
+      expect(orderByLocked(const [], names), names);
+    });
+
+    test('全部线路都换了也不炸', () {
+      expect(orderByLocked(['x', 'y'], ['a', 'b']), ['a', 'b']);
+    });
+  });
+
   group('LineProbeCache', () {
     setUp(() => LineProbeCache.clear());
 
