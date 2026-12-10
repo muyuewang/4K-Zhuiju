@@ -133,7 +133,12 @@ class _DetailPageState extends State<DetailPage> {
   int _probeGen = 0;
 
   static const int kProbeMax = 12;
-  static const Duration kProbeBudget = Duration(seconds: 14);
+
+  /// 探测总预算。2026-12-10 从 14s 提到 18s：单条线路现在会重试一次
+  /// （见 `LineProber.probeMedia`），12s 的单条上限配 14s 总预算会出现
+  /// 「第一波 4 条把预算吃光、后面 8 条一条都没测」。宁可多等 4 秒，
+  /// 也别让面板上一半线路没有任何结论。
+  static const Duration kProbeBudget = Duration(seconds: 18);
 
   /// 同时探测的线路数。
   ///
@@ -292,9 +297,12 @@ class _DetailPageState extends State<DetailPage> {
 
   void _applyProbe(int gen, String name, LineProbeResult r) {
     if (!mounted || gen != _probeGen) return;
-    // 唯一一处「探活反过来改选中项」：默认选中的那条被实测判死时
+    // 唯一一处「探活反过来改选中项」：默认选中的那条**拿得准地**判死时
     // 换到第一条可播的。用户自己点过的（_userPickedLine）绝不覆盖。
-    final curDied = !_userPickedLine && name == _curSource && !r.ok;
+    //
+    // 只认 `dead`，不认 `unknown`：超时 / 限流只是没测准，为这个把用户
+    // 选中的线路换掉，等于用一次网络抖动量罚他（2026-12-10 用户报的误报）。
+    final curDied = !_userPickedLine && name == _curSource && r.dead;
     setState(() {
       _probes[name] = r;
       _probeDone++;
@@ -310,7 +318,7 @@ class _DetailPageState extends State<DetailPage> {
     final cur = _curSource;
     if (cur == null) return;
     final p = _probes[cur];
-    if (p == null || p.ok) return;
+    if (p == null || !p.dead) return;
     for (final e in _probes.entries) {
       if (e.value.ok) {
         setState(() => _curSource = e.key);
@@ -329,18 +337,31 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   /// 面板标题右侧那行小字
+  ///
+  /// 「未测出」不能算进「不可播」：那是我们没测准，不是线路死了。
+  /// 把两者混成一个「实测全部不可播」，用户会以为整个源都废了
+  /// （2026-12-10 的截图就是这样，其实点进去几秒就播）。
   String _probeSummary(int total) {
     if (_probeTotal == 0 || _probes.isEmpty) return '$total 个可用';
     if (_probeDone < _probeTotal) return '测速中 $_probeDone/$_probeTotal';
     var ok = 0;
+    var dead = 0;
     var best = 0;
     for (final p in _probes.values) {
-      if (!p.ok) continue;
-      ok++;
-      if (best == 0 || p.ms < best) best = p.ms;
+      if (p.ok) {
+        ok++;
+        if (best == 0 || p.ms < best) best = p.ms;
+      } else if (p.dead) {
+        dead++;
+      }
     }
-    if (ok == 0) return '实测全部不可播';
-    return '$ok 个可播 · 最快 ${best}ms';
+    if (ok > 0) {
+      return dead == 0
+          ? '$ok 个可播 · 最快 ${best}ms'
+          : '$ok 个可播 · 最快 ${best}ms（$dead 条不可用）';
+    }
+    if (dead >= _probeDone) return '实测全部不可播';
+    return '暂未测出可播线路，点开试试';
   }
 
   @override

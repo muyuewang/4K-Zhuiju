@@ -25,6 +25,10 @@ class _FakeCdn {
   final List<String> ranges = [];
   final List<String> paths = [];
 
+  /// 抖动类端点的命中次数：用来断言「真的重试了第二次」
+  int flakyHits = 0;
+  int rateHits = 0;
+
   String get base => 'http://127.0.0.1:${_server.port}';
 
   bool get sawReferer => referers.any((r) => r.isNotEmpty);
@@ -83,8 +87,41 @@ class _FakeCdn {
       // 反向代理没配好 / 防盗链回网页
       send(200, 'text/html', utf8.encode('<html>forbidden</html>'));
     } else if (p == '/nope.mp4') {
-      // 源站明确拒绝
+      // 源站明确拒绝，且重试也一样
       send(403, 'text/html', utf8.encode('<html>denied</html>'));
+    } else if (p == '/bad-gateway.mp4') {
+      // CDN 持续 502
+      send(502, 'text/html', utf8.encode('<html>bad gateway</html>'));
+    } else if (p == '/stream.mpd') {
+      // 4K路线 bilibili 线的真实形态：DASH 清单，CDN 标成 octet-stream
+      send(
+          200,
+          'application/octet-stream',
+          utf8.encode('<?xml version="1.0" encoding="UTF-8"?>\n'
+              '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">'
+              '<Period></Period></MPD>\n'));
+    } else if (p == '/flaky.mp4') {
+      // 第一次 502，第二次正常：一次性抖动，不能判死
+      flakyHits++;
+      if (flakyHits == 1) {
+        send(502, 'text/html', utf8.encode('<html>bad gateway</html>'));
+      } else {
+        res.statusCode = 206;
+        res.headers.contentType = ContentType.parse('video/mp4');
+        res.add(Uint8List(64));
+        res.close().ignore();
+      }
+    } else if (p == '/rate.mp4') {
+      // 第一次 403（并发探测被限流），第二次放行
+      rateHits++;
+      if (rateHits == 1) {
+        send(403, 'text/html', utf8.encode('<html>rate limited</html>'));
+      } else {
+        res.statusCode = 206;
+        res.headers.contentType = ContentType.parse('video/mp4');
+        res.add(Uint8List(64));
+        res.close().ignore();
+      }
     } else {
       send(404, 'text/plain', utf8.encode('404'));
     }
@@ -135,18 +172,54 @@ void main() {
     test('200 但内容其实是网页 → 判死', () async {
       final r = await LineProber.probeMedia('${cdn.base}/blocked.mp4');
       expect(r.ok, isFalse);
+      expect(r.dead, isTrue, reason: '回 HTML 是拿得准的死，应该贴「不可用」');
       expect(r.note, contains('网页'));
     });
 
-    test('403 判死，且文案带状态码', () async {
+    test('DASH 清单（.mpd，XML）算可播，不能当成网页判死', () async {
+      // 2026-12-10 用户报：4K路线的「B站」线标着不可用，点进去几秒就播。
+      // 真实形态是 `xxx.mpd` + `application/octet-stream`，正文以 `<?xml` 开头。
+      // 旧判据「以 < 开头就当网页」把它整条线误杀。
+      final r = await LineProber.probeMedia('${cdn.base}/stream.mpd');
+      expect(r.ok, isTrue, reason: r.note);
+      expect(r.kind, 'dash');
+    });
+
+    test('403 → 未测出（不是不可用），且真的重试了一次', () async {
+      // 探针是 4 路并发，一次打 4 条到同一个 CDN 被限流回 403 很常见。
+      // 拿不准的失败不能贴「不可用」，否则用户永远不会点这条线。
+      cdn.rateHits = 0;
+      final r = await LineProber.probeMedia('${cdn.base}/rate.mp4');
+      expect(r.ok, isTrue, reason: '第二次应该放行，实际 ${r.note}');
+      expect(cdn.rateHits, 2);
+    });
+
+    test('持续 403 → 未测出，不判死', () async {
       final r = await LineProber.probeMedia('${cdn.base}/nope.mp4');
       expect(r.ok, isFalse);
+      expect(r.dead, isFalse);
+      expect(r.unknown, isTrue);
       expect(r.note, contains('403'));
     });
 
-    test('连不上（端口关闭）判死而不是抛异常', () async {
+    test('一次 502 抖动后恢复 → 可播', () async {
+      cdn.flakyHits = 0;
+      final r = await LineProber.probeMedia('${cdn.base}/flaky.mp4');
+      expect(r.ok, isTrue, reason: r.note);
+      expect(cdn.flakyHits, 2);
+    });
+
+    test('持续 502 → 未测出，不判死', () async {
+      final r = await LineProber.probeMedia('${cdn.base}/bad-gateway.mp4');
+      expect(r.dead, isFalse);
+      expect(r.unknown, isTrue);
+    });
+
+    test('连不上（端口关闭）→ 未测出，且不抛异常', () async {
       final r = await LineProber.probeMedia('http://127.0.0.1:1/x.mp4');
       expect(r.ok, isFalse);
+      expect(r.dead, isFalse);
+      expect(r.unknown, isTrue);
       expect(r.note, isNotEmpty);
     });
   });
@@ -173,6 +246,7 @@ void main() {
     const fast = LineProbeResult.good(120, 'm3u8');
     const slow = LineProbeResult.good(2400, 'mp4');
     const dead = LineProbeResult.bad('HTTP 502');
+    const soft = LineProbeResult.soft('连接超时');
 
     test('可播按耗时升序排在最前', () {
       final out = orderByProbe(
@@ -185,6 +259,13 @@ void main() {
     test('未测的夹在中间，保持原顺序', () {
       final out = orderByProbe(['x1', 'x2', 'x3'], {'x2': dead});
       expect(out, ['x1', 'x3', 'x2']);
+    });
+
+    test('未测出与未测同档，不和死线一起沉底', () {
+      // 超时 / 限流只是没测准，可能是好线。跟死线一起沉底 =
+      // 用一次网络抖动把用户能播的线路藏到最后一屏。
+      final out = orderByProbe(['A', 'B', 'C'], {'A': soft, 'B': dead});
+      expect(out, ['A', 'C', 'B']);
     });
 
     test('没有结论时原样返回（不能因为探活把顺序打乱）', () {

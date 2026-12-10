@@ -14,6 +14,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhuiju/core/line_probe.dart';
 import 'package:zhuiju/theme.dart';
 import 'package:zhuiju/widgets/source_chip_bar.dart';
 
@@ -135,5 +136,29 @@ void main() {
     }
     expect(rows.length, lessThanOrEqualTo(6),
         reason: '26 条线路铺了 ${rows.length} 行，说明胶囊又被撑成整行了');
+  });
+
+  testWidgets('只有「拿得准的死」才贴不可用；未测出什么都不贴', (tester) async {
+    // 2026-12-10 用户报「误报得厉害」：4K路线的 B站 线（DASH）被判死，
+    // 其实点进去几秒就播。所以未测出（超时 / 限流 / 取址失败）绝不能画红字。
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(_host(SourceChipBar(
+      names: const ['好线', '抖线', '死线'],
+      current: '好线',
+      onSelect: (_) {},
+      probes: const {
+        '好线': LineProbeResult.good(132, 'dash'),
+        '抖线': LineProbeResult.soft('连接超时'),
+        '死线': LineProbeResult.bad('返回图片（占位图）'),
+      },
+    )));
+
+    expect(find.text('132ms'), findsOneWidget);
+    // 未测出：既没有耗时也没有「不可用」
+    expect(find.text('不可用'), findsOneWidget,
+        reason: '「不可用」只该出现在拿得准的死线上');
   });
 }

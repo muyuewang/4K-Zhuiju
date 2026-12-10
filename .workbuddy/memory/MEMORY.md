@@ -213,6 +213,32 @@ GitHub 仓库 `muyuewang/4K-Zhuiju`。
 - 预算 14s / 12 条：官方线每条要过一次 resolve-line，探全量既慢又费配额。
 - `LineProbeCache`（剧 id + 线路名，TTL 5min）是静态的，播放器换源面板直接读它，
   所以两处标记一致；详情页↔播放页来回跳不重测。
+
+### 误报比漏报贵（2026-12-10 用户报「误报得厉害」）
+
+用户截图：4K路线的「B站」线标着**不可用**、「实测全部不可播」，点进去**几秒就播**。
+根因两条，都在客户端探针，不在源：
+
+1. **DASH 清单被当成网页**。4K路线 `bilibili` 线回的是 `xxx.mpd`，
+   2xx + `application/octet-stream`，正文 `<?xml …><MPD xmlns="urn:mpeg:dash:…"`。
+   旧判据 `text.trimLeft().startsWith('<')` →「返回网页，不是视频」直接判死。
+   **播放器（libmpv / ExoPlayer）对 DASH 是一等公民支持**，所以实际能播。
+   现在 `_isDash` 三条判据取并集（响应头含 dash / 正文含 `<MPD` / 正文 `<?xml`
+   且 URL 以 `.mpd` 结尾），HTML 只认 `<!doctype|<html|<head|<body`。
+2. **一次性抖动被钉成死线**。403 常常是 4 路并发探测打出来的限流；5xx、超时、
+   连接重置是 CDN 抖动。现在抖动类**自动重试一次**（450ms 后），仍不行就记「未测出」。
+
+由此引入第三态：`LineHealth { ok, dead, unknown }`。
+**只有拿得准的失败才许说「不可用」**：404/410、`image/*`、返回网页、返回接口数据、
+清单里没有分片。其余一律 `unknown` —— 不贴标签、不压暗、不触发自动换线，
+排序上与「未测」同档（`orderByProbe` tier 1）。软结论缓存 TTL 只有 40s（好/死 5min），
+免得一次抖动在面板上留 5 分钟痕。单条预算 9s→12s，详情页总预算 14s→18s
+（12s × 3 波 > 14s 会出现「第一波吃光预算、后面 8 条一条没测」）。
+
+- 诊断脚本：`code/tools/diag_fuying4k_probe.js "<剧名>" [--url-only]`、
+  `diag_zhuiju_probe.js "<剧名>"`。都复刻 App 的探针口径，逐条打印
+  status/ct/耗时/首段字节，是判「源坏了还是探针坏了」的第一手证据。
+
 - `player_page._autoSwitchLine()`：点播起播失败自动跳下一条，**最多 3 条 / 25 秒**。
   不设上限的话断网时会无限重试。另有 `_onRuntimeError` 处理「播到一半挂掉」
   （`video_player` 只置 `value.hasError`，不抛异常，原来画面静止什么都不提示）。

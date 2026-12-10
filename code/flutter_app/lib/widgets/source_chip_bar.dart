@@ -69,7 +69,11 @@ class SourceChipBar extends StatelessWidget {
 
   Widget _chip(BuildContext context, String name, bool active) {
     final probe = probes[name];
-    final dead = probe != null && !probe.ok;
+    // 只有**拿得准**的失败才画成「不可用」。`unknown`（超时 / 限流 / 取址失败）
+    // 不贴任何标签：误标一条好线为「不可用」，用户就再也不点它了 ——
+    // 2026-12-10 用户报的「误报得厉害」正是这类。
+    final dead = probe?.dead ?? false;
+    final showsMs = probe?.ok ?? false;
 
     // 名字颜色：选中 > 正常 > 判死（压暗到接近背景，但还能读出来）
     final nameColor = active
@@ -120,23 +124,27 @@ class SourceChipBar extends StatelessWidget {
                 ),
               ),
               if (probe != null) ...[
-                SizedBox(width: tv ? 8 : 5),
-                Text(
-                  probe.ok ? '${probe.ms}ms' : '不可用',
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: tv ? Ts.body : Ts.caption,
-                    // 选中态底色是主色，danger 压在上面看不清，改用半透明白
-                    color: active
-                        ? Colors.white.withValues(alpha: 0.75)
-                        : (probe.ok ? context.palette.textDim : SemColor.danger),
-                    fontWeight: FontWeight.w500,
-                    // 数字要等宽，否则一串线路的 ms 上下不对齐，看着像乱的
-                    fontFeatures: const [
-                      FontFeature.tabularFigures(),
-                    ],
+                if (showsMs || dead) ...[
+                  SizedBox(width: tv ? 8 : 5),
+                  Text(
+                    showsMs ? '${probe.ms}ms' : '不可用',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: tv ? Ts.body : Ts.caption,
+                      // 选中态底色是主色，danger 压在上面看不清，改用半透明白
+                      color: active
+                          ? Colors.white.withValues(alpha: 0.75)
+                          : (showsMs
+                              ? context.palette.textDim
+                              : SemColor.danger),
+                      fontWeight: FontWeight.w500,
+                      // 数字要等宽，否则一串线路的 ms 上下不对齐，看着像乱的
+                      fontFeatures: const [
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ],
             ],
           ),

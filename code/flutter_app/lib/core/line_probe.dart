@@ -29,6 +29,21 @@
 /// - **206 是正常响应**（Range 请求的标准返回），不能当失败。
 /// - **`image/*` 一律判死**：换票直接回 `.jpg` 的占位图、以及防盗链回图，
 ///   都是 200 + 图片。
+///
+/// ## 三态而不是两态（2026-12-10 用户报「误报得厉害」后改）
+///
+/// 原来只有「可播 / 不可播」。实测发现误判远比漏判致命：用户看到「不可用」
+/// 就直接不点那条线了，而其实点进去几秒就能播。两类典型误杀：
+///
+///   1. **DASH 清单**：4K路线的 `bilibili` 线给的是 `.mpd`（XML），
+///      开头的 `<?xml` 被「以 `<` 开头就当网页」判死。播放器本身支持 DASH。
+///   2. **一次性抖动**：超时 / 连接重置 / 5xx / 403 突发限流。源站「边解析
+///      边缓存」的冷门集，第一遍 404、几秒后重试就成 —— 探针只试一次。
+///
+/// 所以现在分三态：可播 / **未测出** / 不可播。「未测出」不贴红标签、不压暗、
+/// 不触发自动换线，只参与排序（和未测的一样夹在中间）。只有**拿得准**的
+/// 失败（404/410、返回图片、返回网页、返回接口数据、清单里没有分片）
+/// 才允许说「不可用」。
 library;
 
 import 'dart:async';
@@ -39,37 +54,70 @@ import 'dart:typed_data';
 import 'models.dart';
 import 'source/data_source.dart';
 
-/// 探活结论。只有「可播 / 不可播」两态：中间态（比如「清单通了但分片慢」）
-/// 对用户没有决策价值，反而让面板更吵。
-enum LineHealth { ok, dead }
+/// 探活结论。
+///
+/// [unknown] 是 2026-12-10 新加的一档：**我们没测出结果，不等于这条线是死的**。
+/// 界面对它不贴标签、不压暗，排序上等同「未测」。
+enum LineHealth {
+  ok,
+  dead,
+
+  /// 试过了但没拿到定论（超时 / 连接重置 / 5xx / 403 / 取址失败）。
+  /// 见文件头「三态而不是两态」。
+  unknown,
+}
 
 class LineProbeResult {
-  final bool ok;
+  final LineHealth health;
+
+  bool get ok => health == LineHealth.ok;
+
+  /// **拿得准**的失败。界面上才允许画「不可用」、才允许触发自动换线。
+  bool get dead => health == LineHealth.dead;
+
+  /// 没测出定论：不贴标签、不换线，下次进页面还会重试。
+  bool get unknown => health == LineHealth.unknown;
 
   /// 首字节耗时（毫秒）。`dead` 时是整条链路走完的耗时，不展示。
   final int ms;
 
-  /// `m3u8` / `mp4` / 服务端给的 mime
+  /// `m3u8` / `dash` / `mp4` / 服务端给的 mime
   final String kind;
 
   /// 失败原因（给人看的一句话）
   final String note;
 
+  /// 这次失败值不值得再试一遍（超时、连接重置、5xx、403 限流）。
+  ///
+  /// 由 [_fetch]/[LineProber.probeMedia] 内部使用，不对外展示。
+  final bool retryable;
+
   const LineProbeResult({
-    required this.ok,
+    required this.health,
     this.ms = 0,
     this.kind = '',
     this.note = '',
+    this.retryable = false,
   });
 
+  /// 可播，耗时 [ms]。
   const LineProbeResult.good(int ms, String kind)
-      : this(ok: true, ms: ms, kind: kind);
+      : this(health: LineHealth.ok, ms: ms, kind: kind);
 
-  const LineProbeResult.bad(String note) : this(ok: false, note: note);
+  /// 拿得准的失败：[note] 会显示在胶囊旁。
+  const LineProbeResult.bad(String note)
+      : this(health: LineHealth.dead, note: note);
+
+  /// 没测出定论（抖动、超时、说不清）。默认允许再试一次。
+  const LineProbeResult.soft(String note, {bool retryable = true})
+      : this(health: LineHealth.unknown, note: note, retryable: retryable);
 
   @override
-  String toString() =>
-      ok ? 'ok(${ms}ms,$kind)' : 'dead($note)';
+  String toString() => switch (health) {
+        LineHealth.ok => 'ok(${ms}ms,$kind)',
+        LineHealth.dead => 'dead($note)',
+        LineHealth.unknown => 'unknown($note)',
+      };
 }
 
 /// 探活结果缓存。
@@ -81,6 +129,11 @@ class LineProbeCache {
   LineProbeCache._();
 
   static const Duration ttl = Duration(minutes: 5);
+
+  /// 「未测出」只缓存一会儿：它的结论本身就最不可靠，卡 5 分钟等于让
+  /// 一次网络抖动在面板上留 5 分钟的痕。40 秒后重新进来会重测。
+  static const Duration softTtl = Duration(seconds: 40);
+
   static final Map<String, _Entry> _map = {};
 
   static String keyOf(String dramaId, String line) => '$dramaId|$line';
@@ -88,7 +141,7 @@ class LineProbeCache {
   static LineProbeResult? get(String key) {
     final e = _map[key];
     if (e == null) return null;
-    if (DateTime.now().difference(e.at) > ttl) {
+    if (DateTime.now().difference(e.at) > e.ttl) {
       _map.remove(key);
       return null;
     }
@@ -102,7 +155,8 @@ class LineProbeCache {
           (_, e) => DateTime.now().difference(e.at) > const Duration(minutes: 1));
       if (_map.length > 400) _map.clear();
     }
-    _map[key] = _Entry(r, DateTime.now());
+    _map[key] = _Entry(r, DateTime.now(),
+        r.health == LineHealth.unknown ? softTtl : ttl);
   }
 
   /// 只给测试用
@@ -110,21 +164,22 @@ class LineProbeCache {
 }
 
 class _Entry {
-  _Entry(this.result, this.at);
+  _Entry(this.result, this.at, [this.ttl = LineProbeCache.ttl]);
   final LineProbeResult result;
   final DateTime at;
+  final Duration ttl;
 }
 
 /// 按探活结论重排线路面板。
 ///
-/// 顺序：可播（首字节耗时升序）→ 未测（保持传入顺序）→ 判死。
+/// 顺序：可播（首字节耗时升序）→ 未测 / 未测出（保持传入顺序）→ 判死。
 ///
 /// 「未测」刻意夹在中间而不是最前：详情页只探前 N 条，未测的基本都是
 /// 排在末尾、用户本来也翻不到的线路。把它们顶到第一屏，等于让用户先看
 /// 一堆没有任何信息的胶囊。
 ///
-/// 抽成顶层函数是为了能写单测 —— 这是「用户看到的顺序」，
-/// 排在哪个位置会直接影响用户点哪条线，不能让它在 widget 里无处可测。
+/// 「未测出」也走这一档：它可能是好线（超时 / 限流），只是我们没测准。
+/// 把它和「拿得准的死线」一起沉底，等于用一次网络抖动量罚用户。
 List<String> orderByProbe(
   List<String> names,
   Map<String, LineProbeResult> probes,
@@ -135,7 +190,7 @@ List<String> orderByProbe(
   };
   int tier(String n) {
     final p = probes[n];
-    if (p == null) return 1;
+    if (p == null || p.unknown) return 1;
     return p.ok ? 0 : 2;
   }
 
@@ -164,12 +219,17 @@ class LineProber {
   static const String ua = 'Mozilla/5.0 (Linux; Android 9; SM-N9700) '
       'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
 
-  /// 单条线路的总预算。超过就当探测失败 —— 面板上挂一条永远转圈的
-  /// 线路比给个「超时」更糟：用户会一直等它。
-  static const Duration budget = Duration(seconds: 9);
+  /// 单条线路的总预算。超过就当「未测出」—— 面板上挂一条永远转圈的
+  /// 线路比给个超时更糟：用户会一直等它。
+  ///
+  /// 从 9s 提到 12s 是为了容纳「失败重试一次」：超时 5s + 重试 5s 在这之内。
+  static const Duration budget = Duration(seconds: 12);
 
-  static const Duration _resolveTimeout = Duration(seconds: 5);
-  static const Duration _mediaTimeout = Duration(seconds: 4);
+  static const Duration _resolveTimeout = Duration(seconds: 6);
+  static const Duration _mediaTimeout = Duration(seconds: 5);
+
+  /// 重试前的等待。太短没意义（CDN 还在限流），太长会吃掉预算。
+  static const Duration _retryDelay = Duration(milliseconds: 450);
 
   /// 共享连接池。懒加载，确保 `NetProxy.install()` 已经生效
   /// （它挂的是 `HttpOverrides.global`，必须在 HttpClient 构造之前装好）。
@@ -197,7 +257,7 @@ class LineProber {
 
   /// 探一条线路。
   ///
-  /// 永不抛异常：任何失败都折成 [LineProbeResult.bad]，调用方不需要
+  /// 永不抛异常：任何失败都折成 [LineProbeResult]，调用方不需要
   /// try/catch（并发池里一个异常就会把整批结果吞掉）。
   static Future<LineProbeResult> probe({
     required DataSource source,
@@ -206,9 +266,9 @@ class LineProber {
     try {
       return await _probeInner(source, video).timeout(budget);
     } on TimeoutException {
-      return const LineProbeResult.bad('超时');
+      return const LineProbeResult.soft('超时');
     } catch (e) {
-      return LineProbeResult.bad(_short(e));
+      return LineProbeResult.soft(_short(e));
     }
   }
 
@@ -218,42 +278,78 @@ class LineProber {
     try {
       url = await source.resolveUrl(video).timeout(_resolveTimeout);
     } on TimeoutException {
-      return const LineProbeResult.bad('取址超时');
+      return const LineProbeResult.soft('取址超时');
     } catch (e) {
-      // 数据源抛的是 ApiException / 网络异常，message 已经够具体
-      return LineProbeResult.bad(_short(e));
+      // 取址失败**不能直接判死**。两个实测出来的反例：
+      //   - 4K路线「边解析边缓存」：冷门集第一遍回 404「拿不到 m3u8」，
+      //     隔几秒重试就成功（2026-11 记录在案）；
+      //   - 看剧的官方线换票偶尔回 401 / TCP 10053 重置。
+      // 这些只代表「这次没拿到」，不代表这条线不可用。先重试一次。
+      try {
+        await Future<void>.delayed(_retryDelay);
+        url = await source.resolveUrl(video).timeout(_resolveTimeout);
+      } catch (_) {
+        return LineProbeResult.soft(_short(e));
+      }
     }
     if (!url.startsWith('http')) {
-      return const LineProbeResult.bad('取到的地址无法播放');
+      return const LineProbeResult.soft('取到的地址无法播放');
     }
     return probeMedia(url);
   }
 
   /// 只测地址本身（不含取址），公开是为了让诊断脚本/测试能单独调。
+  ///
+  /// 抖动类失败（超时、连接重置、5xx、401/403）会**自动重试一次**。
+  /// 一次失败就下结论是这次误报的主要来源之一：探针本身 4 路并发，
+  /// 一次打 4 条到同一个 CDN 被限流回 403 很常见。
   static Future<LineProbeResult> probeMedia(String url,
       {Duration? timeout}) async {
+    final first = await _probeMediaOnce(url, timeout);
+    if (!first.retryable) return first;
+    await Future<void>.delayed(_retryDelay);
+    return _probeMediaOnce(url, timeout);
+  }
+
+  static Future<LineProbeResult> _probeMediaOnce(String url,
+      [Duration? timeout]) async {
     final sw = Stopwatch()..start();
     final t = timeout ?? _mediaTimeout;
     var cur = url;
 
     for (var depth = 0; depth < 3; depth++) {
       final r = await _fetch(cur, t);
-      if (r.status == 0) return LineProbeResult.bad(r.note);
+      if (r.status == 0) return LineProbeResult.soft(r.note);
 
       final code = r.status;
-      if (code == 401 || code == 403) {
-        return LineProbeResult.bad('HTTP $code 拒绝访问');
-      }
       if (code == 404 || code == 410) {
         return LineProbeResult.bad('HTTP $code 地址失效');
       }
+      if (code == 401 || code == 403) {
+        // 可能是防盗链，也可能只是并发探测打出来的限流。拿不准 → 未测出。
+        return LineProbeResult.soft('HTTP $code 拒绝访问');
+      }
+      if (code >= 500) return LineProbeResult.soft('HTTP $code 服务端异常');
       if (code >= 400) return LineProbeResult.bad('HTTP $code');
 
       final ct = r.ctype;
       if (ct.startsWith('image/')) {
         return const LineProbeResult.bad('返回图片（占位图）');
       }
-      if (ct.contains('html') || r.text.trimLeft().startsWith('<')) {
+
+      // ---- DASH 清单，必须先于「以 < 开头当网页」那条判据 ----
+      //
+      // 4K路线的 `bilibili` 线回的是 `xxx.mpd`，2xx + XML：
+      //   <?xml version="1.0" encoding="UTF-8"?><MPD xmlns="urn:mpeg:dash:…"
+      // 原来那句 `text.trimLeft().startsWith('<')` 把它当网页判死，可播放器
+      // （libmpv / ExoPlayer）对 DASH 是一等公民支持。2026-12-10 用户报的
+      // 「B站标记不可用、点进去几秒就播」就是它。
+      if (_isDash(r)) {
+        sw.stop();
+        return LineProbeResult.good(sw.elapsedMilliseconds, 'dash');
+      }
+
+      if (ct.contains('html') || _looksLikeHtml(r.text)) {
         return const LineProbeResult.bad('返回网页，不是视频');
       }
       if (ct.contains('json')) {
@@ -278,7 +374,10 @@ class LineProber {
       if (!isMaster) {
         // 这一层给的就是分片地址，真的取一次
         final s = await _fetch(cur, t, maxBytes: 2048);
-        if (s.status == 0) return LineProbeResult.bad('分片${s.note}');
+        if (s.status == 0) return LineProbeResult.soft('分片${s.note}');
+        if (s.status >= 500) {
+          return LineProbeResult.soft('分片 HTTP ${s.status}');
+        }
         if (s.status >= 400) return LineProbeResult.bad('分片 HTTP ${s.status}');
         if (s.ctype.startsWith('image/')) {
           return const LineProbeResult.bad('分片返回图片');
@@ -289,6 +388,30 @@ class LineProber {
       // 主清单：cur 已换成第一个变体，循环再来一次
     }
     return const LineProbeResult.bad('清单层级异常');
+  }
+
+  /// 是不是 DASH 清单（`.mpd`）。
+  ///
+  /// 三条判据取并集。只看一条都会漏：CDN 常把 `.mpd` 标成
+  /// `application/octet-stream`（4K路线就是），而正文可能还没读到 `<MPD`
+  /// 就被 Range 截断。
+  static bool _isDash(_Resp r) {
+    if (r.ctype.contains('dash')) return true;
+    if (r.text.contains('<MPD')) return true;
+    return r.text.trimLeft().startsWith('<?xml') && r.url.endsWith('.mpd');
+  }
+
+  /// 正文是不是 HTML。
+  ///
+  /// **不能**用「以 `<` 开头」判断：XML（DASH 清单、部分站点的错误页）
+  /// 也以 `<` 开头，那样会把能播的 DASH 线一起判死。只认真正的 HTML
+  /// 起始标记。
+  static bool _looksLikeHtml(String text) {
+    final s = text.trimLeft().toLowerCase();
+    return s.startsWith('<!doctype') ||
+        s.startsWith('<html') ||
+        s.startsWith('<head') ||
+        s.startsWith('<body');
   }
 
   static String _kindOf(String ct) {
@@ -373,6 +496,7 @@ class LineProber {
         ct,
         utf8.decode(buf.takeBytes(), allowMalformed: true),
         '',
+        url,
       );
     } on TimeoutException {
       return const _Resp(0, '', '', '读取超时');
@@ -393,9 +517,13 @@ class LineProber {
 }
 
 class _Resp {
-  const _Resp(this.status, this.ctype, this.text, this.note);
+  const _Resp(this.status, this.ctype, this.text, this.note, [this.url = '']);
   final int status;
   final String ctype;
   final String text;
   final String note;
+
+  /// 实际请求的那串地址。判定 DASH 时要看扩展名（CDN 常把 .mpd 标成
+  /// application/octet-stream，只看响应头会漏）。
+  final String url;
 }
