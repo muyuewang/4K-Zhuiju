@@ -40,8 +40,9 @@ class ZhuijuApi {
   /// 而下发机制本身也没解决过问题——域名换过一次，靠的还是发版。
   /// 现在这里就是唯一来源，换域名改这一行重新打包。
   ///
-  /// 当前值 `juziappcc.hzhcbkj.cn` 于 2026-11-19 实测 HTTP 200。
-  static const String defaultHost = 'http://juziappcc.hzhcbkj.cn';
+  /// 当前值 `vip1.hzhcbkj.cn` 于 2026-12-23 实测 HTTP 200（38 字节 = 域名对、
+  /// 只缺签名头），由站点远端配置 `az4.txt` 下发。
+  static const String defaultHost = 'https://vip1.hzhcbkj.cn';
 
   /// 兼容旧引用（测试与部分页面按 `host` 取默认值）。
   /// 新增代码请用 [defaultHost] 表达「内置默认」这个语义。

@@ -32,8 +32,8 @@ void main() {
     });
 
     test('defaultHost 必须是当前实测可用的域名', () {
-      expect(ZhuijuApi.defaultHost, 'http://juziappcc.hzhcbkj.cn',
-          reason: '旧域名 juziapp.hzhcbkj.cn 已 502，别再写回去');
+      expect(ZhuijuApi.defaultHost, 'https://vip1.hzhcbkj.cn',
+          reason: '旧域名 juziappcc.hzhcbkj.cn 已 502，别再写回去');
     });
 
     test('host 与 defaultHost 是同一个值（兼容旧引用）', () {

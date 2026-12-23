@@ -12,7 +12,7 @@ const vm = require('vm');
 const crypto = require('crypto');
 
 const root = path.resolve(__dirname, '../..');
-const BASE = 'http://juziappcc.hzhcbkj.cn';
+const BASE = process.env.ZHUIJU_BASE || 'https://vip1.hzhcbkj.cn';
 
 const host = {
   aesEcbEncrypt({ key, keyFmt = 'utf8', plain, plainFmt = 'utf8', outFmt = 'base64' }) {
